@@ -35,15 +35,7 @@ from deepeval.test_case import LLMTestCase
 from langchain_core.messages import ToolMessage
 
 from llmragap.llm_costs import TrackedOpenRouterModel
-from llmragap.files_embeddings import (
-    CIVIL_CODE_COLLECTION,
-    CIVIL_CODE_PDF,
-    DEFAULT_SELECTION_MODE,
-    INSURANCE_COLLECTION,
-    INSURANCE_PDF,
-    SEARCH_MODES,
-    FilesEmbeddings,
-)
+from llmragap.files_embeddings import DEFAULT_SELECTION_MODE, SEARCH_MODES, FilesEmbeddings
 from llmragap.Main_Rag_Agent import ChatCostCallback, RagAgent
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -266,10 +258,7 @@ def main() -> None:
     parser.add_argument("--output", default=DEFAULT_OUTPUT_JSON, help="where to save the results JSON")
     args = parser.parse_args()
 
-    # Make sure both law files are in Chroma (skipped if already embedded).
-    files = FilesEmbeddings()
-    #files.ensure_embedded(INSURANCE_COLLECTION, INSURANCE_PDF)
-    #files.ensure_embedded(CIVIL_CODE_COLLECTION, CIVIL_CODE_PDF)
+    files = FilesEmbeddings()  # reads the collections filled on the settings page
 
     # Every test case is about the documents, so the agent must search before answering.
     rag_agent = RagAgent(files, args.mode, require_search=True)

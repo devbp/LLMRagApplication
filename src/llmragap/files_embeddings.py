@@ -30,14 +30,10 @@ PERSIST_DIR = "C:\\Users\\Lenovo\\Downloads\\llmragap\\chroma_langchain_db"
 DATA_DIR = "C:\\Users\\Lenovo\\Downloads\\llmragap\\example_data"
 
 # One collection per document set, all inside the same Chroma database folder.
+# They are filled by uploading PDFs on the settings page.
 INSURANCE_COLLECTION = "insurance_docs"
-INSURANCE_PDF = "C:\\Users\\Lenovo\\Downloads\\llmragap\\example_data\\englisch_vvg.pdf"
-
 CIVIL_CODE_COLLECTION = "civil_code_docs"
-CIVIL_CODE_PDF = "C:\\Users\\Lenovo\\Downloads\\llmragap\\example_data\\englisch_bgb.pdf"
-
-# Medicine documents (drug leaflets, guidelines, ...); filled by uploading PDFs in the chat app.
-MEDICINE_COLLECTION = "medicine_docs"
+MEDICINE_COLLECTION = "medicine_docs"  # drug leaflets, guidelines, ...
 
 # How the search tools find passages. The user picks one:
 #   "semantic" - embedding similarity (finds passages with the same meaning)

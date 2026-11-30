@@ -16,7 +16,6 @@ Retrieval-augmented generation (RAG) over German law PDFs, with evaluation.
 | `src/llmragap/Main_Rag_Agent.py` | The RAG agent (search tools, system prompt) and chat cost callback |
 | `src/llmragap/bm25_search.py` | BM25 keyword search |
 | `src/llmragap/chat_gui.py` | Streamlit chat: ask questions, upload PDFs, see costs |
-| `src/llmragap/generate_test_data.py` | Test cases generated from a PDF |
 | `src/llmragap/generate_test_data_chroma.py` | Test cases generated from chunks already in Chroma |
 | `src/llmragap/test_data_gui.py` | Streamlit page for the same: pick a collection, generate, review, save |
 | `src/llmragap/eval_rag.py` | Runs test cases through the agent and scores them |

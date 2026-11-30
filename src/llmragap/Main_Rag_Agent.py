@@ -18,11 +18,9 @@ from llmragap.beforegaurdrail import ContentFilterMiddleware
 # so `from llmragap.Main_Rag_Agent import FilesEmbeddings, ...` keeps working.
 from llmragap.files_embeddings import (  # noqa: F401
     CIVIL_CODE_COLLECTION,
-    CIVIL_CODE_PDF,
     DATA_DIR,
     DEFAULT_SELECTION_MODE,
     INSURANCE_COLLECTION,
-    INSURANCE_PDF,
     MEDICINE_COLLECTION,
     PERSIST_DIR,
     SEARCH_MODES,
@@ -237,9 +235,10 @@ class RagAgent:
 if __name__ == "__main__":
     files = FilesEmbeddings()
 
-    # Embed each PDF only if its collection is still empty.
-    files.ensure_embedded(INSURANCE_COLLECTION, INSURANCE_PDF)
-    files.ensure_embedded(CIVIL_CODE_COLLECTION, CIVIL_CODE_PDF)
+    # Documents are uploaded on the settings page; warn if a collection is still empty.
+    for collection_name in (INSURANCE_COLLECTION, CIVIL_CODE_COLLECTION, MEDICINE_COLLECTION):
+        if files.load_chroma_db(collection_name)._collection.count() == 0:
+            print(f"Note: '{collection_name}' is empty. Upload its PDFs on the settings page.")
 
     selection_mode = RagAgent.ask_selection_mode()
     print(f"Using {selection_mode} search.")

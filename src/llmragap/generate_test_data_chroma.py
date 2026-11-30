@@ -1,7 +1,6 @@
 """Generate RAG test cases (goldens) from chunks already stored in Chroma.
 
-Unlike generate_test_data.py, the PDF is not read or embedded again: each context is a
-random stored chunk plus its nearest neighbours, found with the vectors already in
+The PDF is not read or embedded again: each context is a random stored chunk plus its nearest neighbours, found with the vectors already in
 Chroma, so no embedding calls are made. Only the question/answer model is called.
 
 The output is a JSON list of {"input", "expected_output", "context"} objects, which

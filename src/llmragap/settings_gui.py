@@ -11,17 +11,9 @@ import streamlit as st
 
 from llmragap.agent_models import default_index, list_embedding_models
 from llmragap.app_resources import COLLECTIONS, EMBEDDING_MODEL_KEY, current_embedding_model, get_files_embeddings
-from llmragap.files_embeddings import (
-    CIVIL_CODE_COLLECTION,
-    CIVIL_CODE_PDF,
-    DEFAULT_EMBEDDING_MODEL,
-    INSURANCE_COLLECTION,
-    INSURANCE_PDF,
-)
+from llmragap.files_embeddings import DEFAULT_EMBEDDING_MODEL
 from llmragap.session_cost import init_session_costs, money, save_session_cost, show_cost_save_error
 
-# The built-in PDFs, which can be embedded with a newly chosen model in one click.
-BUILT_IN_PDFS = {INSURANCE_COLLECTION: INSURANCE_PDF, CIVIL_CODE_COLLECTION: CIVIL_CODE_PDF}
 EMBEDDING_WIDGET_KEY = "embedding_model_select"  # the selectbox's own key
 
 
@@ -37,7 +29,7 @@ def format_cost(usage: dict) -> str:
 
 
 def render_embedding_model() -> None:
-    """Choose the embedding model; offer to embed the built-in PDFs if its collections are empty."""
+    """Choose the embedding model; say which of its collections are still empty."""
     st.subheader("Embedding model")
     models = list_embedding_models()
     # The choice is saved under EMBEDDING_MODEL_KEY, which the chat and test-case pages read.
@@ -59,39 +51,12 @@ def render_embedding_model() -> None:
     vectors = get_files_embeddings()
     st.caption("Chroma collections: " + ", ".join(f"`{vectors.chroma_name(c)}`" for c in COLLECTIONS.values()))
 
-    missing = {
-        name: pdf
-        for name, pdf in BUILT_IN_PDFS.items()
-        if chunk_count(name) == 0 and os.path.exists(pdf)
-    }
-    if missing:
-        files = ", ".join(os.path.basename(pdf) for pdf in missing.values())
-        st.info(f"No documents are embedded with this model yet for: {files}. The chat can't find them until they are.")
-        if st.button(f"Embed {files} with this model", icon=":material/model_training:"):
-            embed_built_in_pdfs(missing)
-
-
-def embed_built_in_pdfs(missing: dict[str, str]) -> None:
-    """Embed each built-in PDF into its (empty) collection and record the cost."""
-    vectors = get_files_embeddings()
-    bar = st.progress(0)
-    for collection_name, pdf in missing.items():
-        name = os.path.basename(pdf)
-
-        def show_progress(done: int, total: int, name=name) -> None:
-            bar.progress(done / total if total else 1.0, text=f"{name}: embedding {done}/{total} chunks")
-
-        try:
-            vectors.embed_into_chroma(pdf, collection_name, progress=show_progress)
-        except Exception as e:
-            st.error(f"{name}: {e}")
-            continue
-        usage = vectors.last_upload_usage
-        count = chunk_count(collection_name) or 0
-        st.success(f"{name}: {count} chunks stored in '{vectors.chroma_name(collection_name)}' ({format_cost(usage)}).")
-        st.session_state.upload_costs.append({"file": name, "collection": collection_name, "chunks": count, **usage})
-    bar.empty()
-    save_session_cost()
+    empty = [label for label, name in COLLECTIONS.items() if chunk_count(name) == 0]
+    if empty:
+        st.info(
+            f"No documents are embedded with this model yet for: {', '.join(empty)}. "
+            "Upload their PDFs under **Add documents** below; the chat can't find them until then."
+        )
 
 
 # ---------- collections overview ----------
