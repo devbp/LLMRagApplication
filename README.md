@@ -1,37 +1,54 @@
 # llmragap
 
-Retrieval-augmented generation (RAG) over German law PDFs, with evaluation.
+An app for building retrieval-augmented generation (RAG) systems from your own law and
+medical documents. Upload PDFs in the app, and an agent answers questions using only
+those documents, citing the file and page for each answer.
 
-- **Retrieval:** the Insurance Contract Act (VVG) and the Civil Code (BGB) are split
-  into chunks, embedded through OpenRouter and stored in Chroma. The agent searches
-  them with semantic, keyword (BM25) or hybrid search.
-- **Evaluation:** DeepEval generates test cases and scores the agent's answers for
-  answer relevancy and faithfulness to the retrieved passages.
+- **Upload:** on the settings page, upload PDFs into a collection: *Insurance law (VVG)*,
+  *Civil code (BGB)* or *Medicine* (drug leaflets, guidelines, ...). Each file is split
+  into chunks, embedded through OpenRouter with the embedding model you choose, and stored
+  in Chroma.
+- **Agent:** in the chat, the agent picks the right collection for the question, searches it
+  with semantic, keyword (BM25) or hybrid search, and answers with citations. Questions
+  the documents don't cover are refused. You can choose the chat model, and a side panel
+  shows each search with its retrieved chunks and scores.
+- **Evaluation:** generate test cases from the stored chunks, then let DeepEval score the
+  agent's answers (answer relevancy, faithfulness, contextual precision and recall).
+- **Costs:** embedding, chat and evaluation costs are shown in the app and saved per user.
 
 ## Files
 
 | File | Purpose |
 |---|---|
 | `src/llmragap/files_embeddings.py` | `FilesEmbeddings`: embedding PDFs into Chroma, search modes, embedding cost |
-| `src/llmragap/Main_Rag_Agent.py` | The RAG agent (search tools, system prompt) and chat cost callback |
+| `src/llmragap/Main_Rag_Agent.py` | The RAG agent (search tools per collection) and chat cost callback |
+| `src/llmragap/agent.md` | The agent's system prompt: answer only from the documents, with citations |
+| `src/llmragap/beforegaurdrail.py` | Middleware that blocks unwanted input before the agent runs |
 | `src/llmragap/bm25_search.py` | BM25 keyword search |
-| `src/llmragap/chat_gui.py` | Streamlit chat: ask questions, upload PDFs, see costs |
+| `src/llmragap/main_app.py` | Login page and navigation between the app pages |
+| `src/llmragap/auth_api.py` | Login/sign-up API (Supabase) |
+| `src/llmragap/chat_gui.py` | Streamlit chat: ask questions, choose the model, see searches and costs, export as PDF |
+| `src/llmragap/settings_gui.py` | Streamlit settings: choose the embedding model, upload PDFs, reset collections |
+| `src/llmragap/agent_models.py` | Lists the chat and embedding models available for the OpenRouter key |
+| `src/llmragap/app_resources.py` | Shared collections and embedding-model choice for all pages |
+| `src/llmragap/chat_export.py` | Builds the chat-history PDF |
 | `src/llmragap/generate_test_data_chroma.py` | Test cases generated from chunks already in Chroma |
-| `src/llmragap/test_data_gui.py` | Streamlit page for the same: pick a collection, generate, review, save |
+| `src/llmragap/test_data_gui.py` | Streamlit page to generate, review and run test cases |
 | `src/llmragap/eval_rag.py` | Runs test cases through the agent and scores them |
+| `src/llmragap/llm_costs.py`, `session_cost.py` | Cost tracking and saving per user session |
 | `eval_data/` | Test cases and evaluation results (JSON) |
-| `example_data/` | The law PDFs (not in git) |
+| `example_data/` | Uploaded PDFs are saved here (not in git) |
 
 ## Setup
 
 1. Copy `.env.example` to `.env` and set `OPENROUTER_API_KEY`.
 2. Install dependencies: `uv sync`
-3. Put `englisch_vvg.pdf` and `englisch_bgb.pdf` in `example_data/`.
+3. Start the app (see below), open **Settings** and upload your law and medical PDFs.
 
 ## Run
 
 ```powershell
-# Embed the PDFs (only if not embedded yet) and ask sample questions
+# Ask sample questions from the command line (uses the documents already uploaded)
 uv run python src/llmragap/Main_Rag_Agent.py
 
 # Chat app with login: start the auth API, then the app (login page -> chat page).
