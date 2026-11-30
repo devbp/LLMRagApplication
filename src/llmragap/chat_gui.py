@@ -1,7 +1,8 @@
 """Simple Streamlit chatbot for the RagAgent in Main_Rag_Agent.py.
 
 The agent answers law questions (VVG / BGB search), medicine questions (search of the
-uploaded medicine documents) and general questions. Each answer shows which tools the agent used.
+uploaded medicine documents) only; other questions are refused (rules in agent.md).
+Each answer shows which tools the agent used.
 Adding documents and resetting collections is on the settings page (settings_gui.py).
 
 Run:
@@ -38,7 +39,7 @@ class ChatApp:
     SUGGESTIONS = {
         ":blue[:material/gavel:] Limitation period": "What is the standard limitation period under the Civil Code?",
         ":green[:material/policy:] Cancel insurance": "When can a policyholder cancel an insurance contract?",
-        ":orange[:material/public:] General question": "What is the capital of Nepal?",
+        ":orange[:material/medication:] Medicine side effects": "Which side effects are listed in the medicine documents?",
     }
     MAX_TOOL_OUTPUT_CHARS = 2000  # tool outputs longer than this are cut off in the UI
 
@@ -107,7 +108,10 @@ class ChatApp:
         # wide layout so the chat and the tools panel on the right both have room
         st.set_page_config(page_title=self.TITLE, page_icon=":material/smart_toy:", layout="wide")
         st.title(f":material/smart_toy: {self.TITLE}")
-        st.caption("Ask about German insurance or civil law, your medicine documents, or anything else.")
+        st.caption(
+            "Ask about German insurance law (VVG), civil law (BGB) or your uploaded medicine documents. "
+            "Answers come only from these documents; other questions are not answered."
+        )
 
     def render_sidebar(self) -> None:
         with st.sidebar:

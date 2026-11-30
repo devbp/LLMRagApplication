@@ -24,10 +24,12 @@ AUTH_API_URL = os.getenv("AUTH_API_URL", "http://127.0.0.1:8000").rstrip("/")
 st.set_page_config(page_title="Law & medicine chatbot", page_icon=":material/smart_toy:")
 
 
-def call_auth_api(path: str, payload: dict) -> httpx.Response | None:
-    """POST to the auth API; show an error and return None if it can't be reached."""
+def call_auth_api(path: str, payload: dict, spinner_text: str = "Please wait...") -> httpx.Response | None:
+    """POST to the auth API (showing a spinner until it answers);
+    show an error and return None if it can't be reached."""
     try:
-        return httpx.post(f"{AUTH_API_URL}{path}", json=payload, timeout=10)
+        with st.spinner(spinner_text):
+            return httpx.post(f"{AUTH_API_URL}{path}", json=payload, timeout=10)
     except httpx.HTTPError:
         st.error(f"Could not reach the login API at {AUTH_API_URL}. Is it running?")
         return None
@@ -67,7 +69,9 @@ def login_form() -> None:
         submitted = st.form_submit_button("Log in", width="stretch")
 
     if submitted:
-        response = call_auth_api("/auth/login", {"username": username, "password": password})
+        response = call_auth_api(
+            "/auth/login", {"username": username, "password": password}, "Checking your username and password..."
+        )
         if response is None:
             return
         if response.status_code == 200:
@@ -91,7 +95,9 @@ def create_account_form() -> None:
         if password != confirm:
             st.error("The passwords do not match.")
             return
-        response = call_auth_api("/auth/users", {"username": username.strip(), "password": password})
+        response = call_auth_api(
+            "/auth/users", {"username": username.strip(), "password": password}, "Creating your account..."
+        )
         if response is None:
             return
         if response.status_code == 201:
