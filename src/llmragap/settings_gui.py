@@ -1,4 +1,5 @@
-"""Streamlit settings page: add PDFs to a Chroma collection, or reset a collection.
+"""Streamlit settings page: choose the embedding model, add PDFs to a Chroma collection,
+or reset a collection.
 
 Opened from main_app.py after login, or on its own:
     uv run streamlit run src/llmragap/settings_gui.py
@@ -8,8 +9,20 @@ import os
 
 import streamlit as st
 
-from llmragap.app_resources import COLLECTIONS, get_files_embeddings
+from llmragap.agent_models import default_index, list_embedding_models
+from llmragap.app_resources import COLLECTIONS, EMBEDDING_MODEL_KEY, current_embedding_model, get_files_embeddings
+from llmragap.files_embeddings import (
+    CIVIL_CODE_COLLECTION,
+    CIVIL_CODE_PDF,
+    DEFAULT_EMBEDDING_MODEL,
+    INSURANCE_COLLECTION,
+    INSURANCE_PDF,
+)
 from llmragap.session_cost import init_session_costs, money, save_session_cost, show_cost_save_error
+
+# The built-in PDFs, which can be embedded with a newly chosen model in one click.
+BUILT_IN_PDFS = {INSURANCE_COLLECTION: INSURANCE_PDF, CIVIL_CODE_COLLECTION: CIVIL_CODE_PDF}
+EMBEDDING_WIDGET_KEY = "embedding_model_select"  # the selectbox's own key
 
 
 def plural(n: int, word: str) -> str:
@@ -18,6 +31,67 @@ def plural(n: int, word: str) -> str:
 
 def format_cost(usage: dict) -> str:
     return f"{usage['tokens']:,} tokens, {money(usage['cost_usd'])}"
+
+
+# ---------- embedding model ----------
+
+
+def render_embedding_model() -> None:
+    """Choose the embedding model; offer to embed the built-in PDFs if its collections are empty."""
+    st.subheader("Embedding model")
+    models = list_embedding_models()
+    # The choice is saved under EMBEDDING_MODEL_KEY, which the chat and test-case pages read.
+    # The selectbox has its own key because Streamlit drops a widget's state when you leave
+    # its page; it is filled from the saved choice whenever it is missing.
+    if st.session_state.get(EMBEDDING_WIDGET_KEY) not in models:
+        saved = current_embedding_model()
+        st.session_state[EMBEDDING_WIDGET_KEY] = (
+            saved if saved in models else models[default_index(models, DEFAULT_EMBEDDING_MODEL)]
+        )
+    st.session_state[EMBEDDING_MODEL_KEY] = st.selectbox(
+        "Model used to embed and search documents",
+        models,
+        key=EMBEDDING_WIDGET_KEY,
+        help="Vectors from different models can't be compared, so each model has its own collections. "
+        "After switching, documents must be embedded again with the new model.",
+    )
+
+    vectors = get_files_embeddings()
+    st.caption("Chroma collections: " + ", ".join(f"`{vectors.chroma_name(c)}`" for c in COLLECTIONS.values()))
+
+    missing = {
+        name: pdf
+        for name, pdf in BUILT_IN_PDFS.items()
+        if chunk_count(name) == 0 and os.path.exists(pdf)
+    }
+    if missing:
+        files = ", ".join(os.path.basename(pdf) for pdf in missing.values())
+        st.info(f"No documents are embedded with this model yet for: {files}. The chat can't find them until they are.")
+        if st.button(f"Embed {files} with this model", icon=":material/model_training:"):
+            embed_built_in_pdfs(missing)
+
+
+def embed_built_in_pdfs(missing: dict[str, str]) -> None:
+    """Embed each built-in PDF into its (empty) collection and record the cost."""
+    vectors = get_files_embeddings()
+    bar = st.progress(0)
+    for collection_name, pdf in missing.items():
+        name = os.path.basename(pdf)
+
+        def show_progress(done: int, total: int, name=name) -> None:
+            bar.progress(done / total if total else 1.0, text=f"{name}: embedding {done}/{total} chunks")
+
+        try:
+            vectors.embed_into_chroma(pdf, collection_name, progress=show_progress)
+        except Exception as e:
+            st.error(f"{name}: {e}")
+            continue
+        usage = vectors.last_upload_usage
+        count = chunk_count(collection_name) or 0
+        st.success(f"{name}: {count} chunks stored in '{vectors.chroma_name(collection_name)}' ({format_cost(usage)}).")
+        st.session_state.upload_costs.append({"file": name, "collection": collection_name, "chunks": count, **usage})
+    bar.empty()
+    save_session_cost()
 
 
 # ---------- collections overview ----------
@@ -32,6 +106,7 @@ def chunk_count(collection_name: str) -> int | None:
 
 def render_overview() -> None:
     st.subheader("Collections")
+    st.caption(f"Chunks stored with `{current_embedding_model()}`")
     counts = {label: chunk_count(name) for label, name in COLLECTIONS.items()}
     for col, (label, count) in zip(st.columns(len(counts)), counts.items()):
         col.metric(label, "?" if count is None else f"{count:,}", help="Chunks stored", border=True)
@@ -180,6 +255,9 @@ st.set_page_config(page_title="Settings", page_icon=":material/settings:")
 init_session_costs()  # upload costs are part of the session cost
 show_cost_save_error()
 st.title(":material/settings: Settings")
+
+render_embedding_model()
+st.divider()
 
 add_tab, reset_tab = st.tabs([":material/upload_file: Add documents", ":material/delete_forever: Reset collection"])
 with add_tab:

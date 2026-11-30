@@ -22,6 +22,7 @@ from llmragap.generate_test_data_chroma import (
     generate_test_cases,
     save_test_cases,
 )
+from llmragap.agent_models import default_index, list_agent_models
 from llmragap.app_resources import get_files_embeddings
 from llmragap.files_embeddings import DEFAULT_SELECTION_MODE, SEARCH_MODES
 from llmragap.Main_Rag_Agent import RagAgent
@@ -69,7 +70,9 @@ if submitted:
     try:
         with st.status("Generating test cases...", expanded=True) as status:
             st.write(f"Building {n_contexts} contexts from **{COLLECTION_LABELS.get(collection, collection)}**...")
-            contexts = contexts_from_chroma(collection, int(n_contexts), int(chunks_per_context), seed)
+            contexts = contexts_from_chroma(
+                collection, int(n_contexts), int(chunks_per_context), seed, files=get_files_embeddings()
+            )
             st.write(f"Asking the model for up to {per_context} test cases per context...")
             cases, usage = generate_test_cases(contexts, int(per_context))
             status.update(
@@ -160,6 +163,8 @@ else:
             format_func=lambda s: "Generated above" if s == GENERATED else f"eval_data/{Path(s).name}",
         )
         mode = st.selectbox("Search mode", SEARCH_MODES, index=SEARCH_MODES.index(DEFAULT_SELECTION_MODE))
+        models = list_agent_models()
+        agent_model = st.selectbox("Agent model (the model being tested)", models, index=default_index(models))
         run_clicked = st.form_submit_button(
             "Run test cases", icon=":material/play_arrow:", type="primary", width="stretch"
         )
@@ -169,8 +174,12 @@ else:
             with st.status("Running test cases...", expanded=True) as status:
                 goldens, name = load_goldens(source)
                 output_path = dated_results_path(name)
-                st.write(f"Asking the agent {len(goldens)} questions with {mode} search, then scoring the answers...")
-                evaluator = RagEvaluator(RagAgent(get_files_embeddings(), mode, require_search=True))
+                st.write(
+                    f"Asking `{agent_model}` {len(goldens)} questions with {mode} search, then scoring the answers..."
+                )
+                evaluator = RagEvaluator(
+                    RagAgent(get_files_embeddings(), mode, model=f"openrouter:{agent_model}", require_search=True)
+                )
                 report = evaluator.run_goldens(goldens, output_path)
                 summary, cost = report["summary"], report["cost"]
                 status.update(

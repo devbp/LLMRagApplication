@@ -14,7 +14,8 @@ from datetime import datetime
 import streamlit as st
 from langchain_core.messages import AIMessage, ToolMessage
 
-from llmragap.app_resources import get_files_embeddings
+from llmragap.agent_models import DEFAULT_AGENT_MODEL, default_index, list_agent_models
+from llmragap.app_resources import current_embedding_model, get_files_embeddings, get_files_embeddings_for
 from llmragap.chat_export import build_chat_pdf
 from llmragap.files_embeddings import DEFAULT_SELECTION_MODE, SEARCH_MODES, FilesEmbeddings
 from llmragap.Main_Rag_Agent import ChatCostCallback, RagAgent
@@ -48,6 +49,7 @@ class ChatApp:
             st.session_state.messages = []
         init_session_costs()  # upload_costs, chat_costs, session_id, ... (shared with other pages)
         self.selection_mode = DEFAULT_SELECTION_MODE
+        self.agent_model = DEFAULT_AGENT_MODEL  # OpenRouter model id, set in the sidebar
 
     @property
     def messages(self) -> list[dict]:
@@ -62,10 +64,11 @@ class ChatApp:
         return get_files_embeddings()
 
     @staticmethod
-    @st.cache_resource
-    def get_agent(selection_mode: str) -> RagAgent:
-        """Build one agent per search mode."""
-        return RagAgent(ChatApp.get_vectors_embeddings(), selection_mode)
+    @st.cache_resource(max_entries=12)
+    def get_agent(selection_mode: str, model: str, embedding_model: str) -> RagAgent:
+        """Build one agent per search mode, chat model and embedding model
+        (kept for the most recent 12 combinations)."""
+        return RagAgent(get_files_embeddings_for(embedding_model), selection_mode, model=f"openrouter:{model}")
 
     # --- Agent ---
 
@@ -76,7 +79,8 @@ class ChatApp:
         # Document searches embed the query; measure that as the change in the embedding total.
         # (The embeddings object is shared, so a simultaneous search in another tab could add to it.)
         embeddings_before = self.get_vectors_embeddings().total_usage["cost_usd"]
-        result_messages = self.get_agent(self.selection_mode).agent.invoke(
+        agent = self.get_agent(self.selection_mode, self.agent_model, current_embedding_model())
+        result_messages = agent.agent.invoke(
             {"messages": history}, config={"callbacks": [cost]}
         )["messages"]
         search_cost = self.get_vectors_embeddings().total_usage["cost_usd"] - embeddings_before
@@ -121,11 +125,18 @@ class ChatApp:
                 default=DEFAULT_SELECTION_MODE,
                 required=True,
             )
+            self.agent_model = self.select_agent_model()
             if st.button("Clear chat", icon=":material/delete:", width="stretch"):
                 self.clear_chat()
             self.render_export_button()
             st.divider()
             self.render_cost_summary()
+
+    @staticmethod
+    def select_agent_model() -> str:
+        """Pick the agent's model from the models available for the OpenRouter API key."""
+        models = list_agent_models()
+        return st.selectbox("Agent model", models, index=default_index(models), key="agent_model")
 
     def render_export_button(self) -> None:
         """Download the chat history as a PDF. The PDF is only built when the button is clicked."""

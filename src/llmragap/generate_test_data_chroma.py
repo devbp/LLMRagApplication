@@ -40,12 +40,16 @@ def contexts_from_chroma(
     n_contexts: int = 5,
     chunks_per_context: int = 3,
     seed: int | None = None,
+    files: FilesEmbeddings | None = None,
 ) -> list[list[str]]:
     """Build contexts from stored chunks: a random chunk plus its nearest stored neighbours.
 
+    files: whose collections to read (its embedding model decides which ones);
+    defaults to a new FilesEmbeddings with the default embedding model.
     Raises ValueError if the collection is empty or has too few long chunks.
     """
-    collection = FilesEmbeddings().load_chroma_db(collection_name)._collection  # raw Chroma collection
+    files = files or FilesEmbeddings()
+    collection = files.load_chroma_db(collection_name)._collection  # raw Chroma collection
     data = collection.get(include=["documents", "embeddings"])
     if not data["ids"]:
         raise ValueError(f"Collection '{collection_name}' is empty. Upload/embed its PDF first.")

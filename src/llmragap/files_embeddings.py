@@ -7,6 +7,7 @@ the embedding cost OpenRouter bills. The RAG agent itself is in Main_Rag_Agent.p
 
 import json
 import os
+import re
 import threading
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -45,6 +46,11 @@ MEDICINE_COLLECTION = "medicine_docs"
 SEARCH_MODES = ("semantic", "keyword", "hybrid")
 DEFAULT_SELECTION_MODE = "hybrid"
 
+# OpenRouter embedding model id. Vectors from different models can't be compared, so each
+# model has its own collections (see FilesEmbeddings.chroma_name); this default model uses
+# the plain collection names, which hold the documents embedded before models could be chosen.
+DEFAULT_EMBEDDING_MODEL = "openai/text-embedding-3-large"
+
 # Chunks are embedded in batches of this size, so progress can be reported between batches.
 EMBED_BATCH_SIZE = 50
 ProgressCallback: TypeAlias = Callable[[int, int], None]  # progress(done_chunks, total_chunks)
@@ -61,12 +67,13 @@ class FilesEmbeddings:
         self,
         persist_dir: str = PERSIST_DIR,
         data_dir: str = DATA_DIR,
-        embedding_model: str = "text-embedding-3-large",
+        embedding_model: str = DEFAULT_EMBEDDING_MODEL,
         chunk_size: int = 1000,
         chunk_overlap: int = 200,
     ):
         self.persist_dir = persist_dir
         self.data_dir = data_dir
+        self.embedding_model = embedding_model
         # Embedding usage as billed by OpenRouter (read from each API response).
         # total_usage: every embedding call since this object was created (uploads and searches).
         # last_upload_usage: the most recent embed_into_chroma/add_document/update_document.
@@ -133,11 +140,22 @@ class FilesEmbeddings:
 
     # --- Storage ---
 
+    def chroma_name(self, collection_name: str) -> str:
+        """The Chroma collection that holds this collection's chunks for this embedding model.
+
+        "insurance_docs" with the default model -> "insurance_docs";
+        with "qwen/qwen3-embedding-8b"          -> "insurance_docs__qwen-qwen3-embedding-8b".
+        """
+        if self.embedding_model == DEFAULT_EMBEDDING_MODEL:
+            return collection_name
+        slug = re.sub(r"[^A-Za-z0-9]+", "-", self.embedding_model).strip("-")
+        return f"{collection_name}__{slug}"
+
     def load_chroma_db(self, collection_name: str) -> Chroma:
         """Open a Chroma collection (once) without embedding anything new."""
         if collection_name not in self._stores:
             self._stores[collection_name] = Chroma(
-                collection_name=collection_name,
+                collection_name=self.chroma_name(collection_name),
                 embedding_function=self.embeddings,
                 persist_directory=self.persist_dir,
             )
@@ -146,8 +164,9 @@ class FilesEmbeddings:
     def is_already_embedded(self, collection_name: str) -> bool:
         """Return True if the named collection exists and already contains documents."""
         client = chromadb.PersistentClient(path=self.persist_dir)
+        name = self.chroma_name(collection_name)
         names = [c.name for c in client.list_collections()]
-        return collection_name in names and client.get_collection(collection_name).count() > 0
+        return name in names and client.get_collection(name).count() > 0
 
     def resolve_path(self, file_name: str) -> str:
         """Turn a file name inside data_dir (or a full path) into a full path that exists."""
