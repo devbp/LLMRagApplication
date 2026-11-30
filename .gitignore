@@ -21,3 +21,5 @@ chroma.sqlite3
 
 # DeepEval run artifacts
 .deepeval/
+
+eval_data/

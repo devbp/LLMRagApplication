@@ -49,6 +49,9 @@ def dated_results_path(name: str) -> str:
     return os.path.join(PROJECT_ROOT, "eval_data", f"{name}_eval_results_{stamp}.json")
 
 
+JUDGE_MODEL = "openai/gpt-6-luna"  # OpenRouter model that scores the agent's answers
+
+
 class RagEvaluator:
     """Runs JSON test cases through a RagAgent, scores them with DeepEval and saves the results."""
 
@@ -59,7 +62,7 @@ class RagEvaluator:
     def __init__(
         self,
         rag_agent: RagAgent,
-        judge_model: str = "openai/gpt-6-luna",
+        judge_model: str = JUDGE_MODEL,
         threshold: float = 0.7,
     ):
         self.rag_agent = rag_agent

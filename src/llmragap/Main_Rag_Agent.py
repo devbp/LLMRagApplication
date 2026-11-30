@@ -19,6 +19,7 @@ from llmragap.beforegaurdrail import ContentFilterMiddleware
 from llmragap.files_embeddings import (  # noqa: F401
     CIVIL_CODE_COLLECTION,
     DATA_DIR,
+    DEFAULT_CHUNKS_RETRIEVED,
     DEFAULT_SELECTION_MODE,
     INSURANCE_COLLECTION,
     MEDICINE_COLLECTION,
@@ -82,10 +83,12 @@ class RagAgent:
         files_embeddings: FilesEmbeddings,
         selection_mode: str = DEFAULT_SELECTION_MODE,
         model: str = "openrouter:openai/gpt-4o-mini",
-        k: int = 2,
+        chunks_retrieved: int = DEFAULT_CHUNKS_RETRIEVED,
         require_search: bool = False,
     ):
-        """require_search=True forces at least one search tool call before every answer
+        """chunks_retrieved: how many chunks each search tool call returns.
+
+        require_search=True forces at least one search tool call before every answer
         (used by the evaluation, where every question is about the documents). The chat
         keeps it False so off-topic questions are refused, and follow-ups like
         "shorten that" are answered, without a search."""
@@ -94,22 +97,22 @@ class RagAgent:
         self.files = files_embeddings
         self.selection_mode = selection_mode
         self.model = model
-        self.k = k
+        self.chunks_retrieved = chunks_retrieved
         self.require_search = require_search
         self.chat_model = init_chat_model(model)
         self.agent = self._build_agent()
 
     def search_insurance(self, query: str) -> list[Document]:
         """Search the insurance collection with this agent's selection_mode."""
-        return self.files.search(INSURANCE_COLLECTION, query, self.selection_mode, self.k)
+        return self.files.search(INSURANCE_COLLECTION, query, self.selection_mode, self.chunks_retrieved)
 
     def search_civil_code(self, query: str) -> list[Document]:
         """Search the civil code collection with this agent's selection_mode."""
-        return self.files.search(CIVIL_CODE_COLLECTION, query, self.selection_mode, self.k)
+        return self.files.search(CIVIL_CODE_COLLECTION, query, self.selection_mode, self.chunks_retrieved)
 
     def search_medicine(self, query: str) -> list[Document]:
         """Search the medicine collection with this agent's selection_mode."""
-        return self.files.search(MEDICINE_COLLECTION, query, self.selection_mode, self.k)
+        return self.files.search(MEDICINE_COLLECTION, query, self.selection_mode, self.chunks_retrieved)
 
     @staticmethod
     def citation(doc: Document) -> str:

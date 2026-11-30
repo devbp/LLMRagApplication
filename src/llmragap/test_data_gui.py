@@ -12,7 +12,7 @@ import pandas as pd
 import streamlit as st
 from deepeval.dataset import Golden
 
-from llmragap.eval_rag import RagEvaluator, dated_results_path
+from llmragap.eval_rag import JUDGE_MODEL, RagEvaluator, dated_results_path
 from llmragap.generate_test_data_chroma import (
     COLLECTIONS,
     GENERATOR_MODEL,
@@ -148,7 +148,7 @@ def load_goldens(source: str) -> tuple[list[Golden], str]:
 st.divider()
 st.header("Run test cases")
 st.caption(
-    "Asks the RAG agent every question, then an LLM judge scores the answers "
+    f"Asks the RAG agent every question, then the judge model `{JUDGE_MODEL}` scores the answers "
     "(answer relevancy, faithfulness, contextual precision and recall). This makes many model calls."
 )
 
@@ -175,7 +175,8 @@ else:
                 goldens, name = load_goldens(source)
                 output_path = dated_results_path(name)
                 st.write(
-                    f"Asking `{agent_model}` {len(goldens)} questions with {mode} search, then scoring the answers..."
+                    f"Asking `{agent_model}` {len(goldens)} questions with {mode} search, "
+                    f"then scoring the answers with `{JUDGE_MODEL}`..."
                 )
                 evaluator = RagEvaluator(
                     RagAgent(get_files_embeddings(), mode, model=f"openrouter:{agent_model}", require_search=True)
@@ -199,6 +200,10 @@ if eval_result:
     report, path = eval_result["report"], Path(eval_result["path"])
     summary = report["summary"]
     st.success(f"Saved results to `eval_data/{path.name}`", icon=":material/check_circle:")
+    st.caption(
+        f":material/smart_toy: Agent `{summary.get('model', '?')}` · "
+        f":material/gavel: Judge `{summary.get('judge_model', '?')}` · {summary.get('selection_mode', '?')} search"
+    )
     if cost := report.get("cost"):
         st.caption(
             f":material/payments: Evaluation cost {money(cost['total_usd'])} — "

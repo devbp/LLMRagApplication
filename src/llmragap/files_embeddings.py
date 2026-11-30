@@ -41,6 +41,7 @@ MEDICINE_COLLECTION = "medicine_docs"  # drug leaflets, guidelines, ...
 #   "hybrid"   - both, merged with reciprocal rank fusion
 SEARCH_MODES = ("semantic", "keyword", "hybrid")
 DEFAULT_SELECTION_MODE = "hybrid"
+DEFAULT_CHUNKS_RETRIEVED = 4  # chunks returned by one search
 
 # OpenRouter embedding model id. Vectors from different models can't be compared, so each
 # model has its own collections (see FilesEmbeddings.chroma_name); this default model uses
@@ -396,20 +397,22 @@ class FilesEmbeddings:
         collection_name: str,
         query: str,
         selection_mode: str = DEFAULT_SELECTION_MODE,
-        k: int = 2,
+        chunks_retrieved: int = DEFAULT_CHUNKS_RETRIEVED,
     ) -> list[Document]:
-        """Search one collection using the selected mode: semantic, keyword or hybrid."""
+        """Search one collection using the selected mode: semantic, keyword or hybrid.
+
+        Returns up to chunks_retrieved chunks, best first."""
         if selection_mode not in SEARCH_MODES:
             raise ValueError(f"selection_mode must be one of {SEARCH_MODES}, got {selection_mode!r}")
 
         store = self.load_chroma_db(collection_name)
         if selection_mode == "semantic":
-            return self.semantic_search(store, query, k)
+            return self.semantic_search(store, query, chunks_retrieved)
         if selection_mode == "keyword":
-            return self.keyword_search(collection_name, query, k)
+            return self.keyword_search(collection_name, query, chunks_retrieved)
 
         # hybrid: take extra candidates from each method, then fuse the rankings
-        candidates = k * 3
+        candidates = chunks_retrieved * 3
         semantic = self.semantic_search(store, query, candidates)
         keyword = self.keyword_search(collection_name, query, candidates)
-        return self.reciprocal_rank_fusion([semantic, keyword], k)
+        return self.reciprocal_rank_fusion([semantic, keyword], chunks_retrieved)
