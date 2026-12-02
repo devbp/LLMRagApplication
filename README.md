@@ -21,6 +21,85 @@ all laws share one collection, and each passage is labelled with its law.
   agent's answers (answer relevancy, faithfulness, contextual precision and recall).
 - **Costs:** embedding, chat and evaluation costs are shown in the app and saved per user.
 
+## Architecture
+
+Streamlit pages on top of one agent. Uploaded PDFs are split, safety-checked and embedded
+into two Chroma collections, `law_docs` and `medicine_docs`; the agent answers only from
+those. OpenRouter serves every model: chat, embeddings, safety classifier, test generator
+and judge.
+
+```mermaid
+flowchart LR
+  user(["User"])
+
+  subgraph UI["Streamlit app · main_app.py"]
+    login["Login page"]
+    chat["Chat · chat_gui.py<br/>model picker, search panel,<br/>cost line, PDF export"]
+    settings["Settings · settings_gui.py<br/>embedding model, upload PDFs,<br/>law name, safety-check toggle"]
+    tests["Test case generator · test_data_gui.py"]
+  end
+
+  subgraph AGENT["RAG agent · Main_Rag_Agent.py"]
+    mw["Middleware<br/>ContentFilter + SafeGuard"]
+    rag["LangChain create_agent<br/>system prompt: agent.md"]
+    tlaw["search_law_docs"]
+    tmed["search_medicine_docs"]
+  end
+
+  subgraph STORE["FilesEmbeddings · files_embeddings.py"]
+    search["Search: semantic, BM25 keyword<br/>or hybrid (reciprocal rank fusion)<br/>4 chunks per search"]
+    ingest["Ingest: split 1000/200,<br/>label law, screen, embed"]
+    law[("law_docs<br/>BGB, VVG, StGB,<br/>StVG, AufenthG ...")]
+    med[("medicine_docs<br/>leaflets, guidelines")]
+  end
+
+  guard["SafeGuard · safeguard.py<br/>patterns + classifier"]
+
+  subgraph EVAL["Evaluation"]
+    gen["generate_test_data_chroma.py<br/>DeepEval Synthesizer"]
+    ev["eval_rag.py · RagEvaluator<br/>4 DeepEval metrics"]
+    data[("eval_data/*.json")]
+  end
+
+  subgraph EXT["External services"]
+    orouter["OpenRouter<br/>chat, embeddings, classifier,<br/>generator, judge models"]
+    auth["auth_api.py · FastAPI"]
+    supa[("Supabase<br/>users, session_costs")]
+  end
+
+  user --> login --> auth --> supa
+  user --> chat & settings & tests
+  chat --> mw --> rag
+  rag --> tlaw & tmed
+  tlaw --> search --> law
+  tmed --> search --> med
+  settings --> ingest
+  ingest --> guard
+  ingest --> law & med
+  mw --> guard
+  guard --> orouter
+  rag --> orouter
+  search -. query embedding .-> orouter
+  ingest -. chunk embeddings .-> orouter
+  tests --> gen --> data
+  tests --> ev --> data
+  gen -. reads stored chunks .-> law & med
+  ev --> rag
+  chat & settings & tests -. session cost .-> auth
+
+  classDef lawc stroke:#7a4bc2,stroke-width:2px
+  classDef medc stroke:#0f8a6a,stroke-width:2px
+  classDef guardc stroke:#c2492f,stroke-width:2px
+  classDef extc stroke:#1f5fbf,stroke-width:2px
+  class law,tlaw lawc
+  class med,tmed medc
+  class guard,mw guardc
+  class orouter,auth,supa extc
+```
+
+Borders: purple = law collection, green = medicine collection, red = safety checks,
+blue = external services.
+
 ## Files
 
 | File | Purpose |
