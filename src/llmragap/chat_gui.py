@@ -101,7 +101,7 @@ class ChatApp:
                     "input": call["args"],
                     "output": result.text if result else "",
                     "chunks": [
-                        {"citation": RagAgent.citation(d), "score": d.metadata.get("score"), "text": d.page_content}
+                        {"citation": RagAgent.source_label(d), "score": d.metadata.get("score"), "text": d.page_content}
                         for d in docs
                     ],
                 })

@@ -18,12 +18,10 @@ from llmragap.safeguard import SafeGuard
 # Storage and search live in files_embeddings.py; these names are re-exported here
 # so `from llmragap.Main_Rag_Agent import FilesEmbeddings, ...` keeps working.
 from llmragap.files_embeddings import (  # noqa: F401
-    CIVIL_CODE_COLLECTION,
     DATA_DIR,
     DEFAULT_CHUNKS_RETRIEVED,
     DEFAULT_SELECTION_MODE,
-    GERMAN_LAW_COLLECTION,
-    INSURANCE_COLLECTION,
+    LAW_COLLECTION,
     MEDICINE_COLLECTION,
     PERSIST_DIR,
     SEARCH_MODES,
@@ -71,8 +69,8 @@ class ChatCostCallback(BaseCallbackHandler):
 class RagAgent:
     """A document-only agent (rules in agent.md):
 
-    - law questions       -> one tool searches ALL German law collections together:
-                             insurance (VVG), civil code (BGB) and other German laws
+    - law questions       -> searches the law collection, which holds every uploaded
+                             German law (BGB, VVG, StGB, ...); each passage names its law
     - medicine questions  -> searches the medicine collection
     - follow-ups          -> reworks its previous answer without a new search
     - anything else       -> refuses with a fixed message; never answers from its own knowledge
@@ -80,13 +78,6 @@ class RagAgent:
 
     # The system prompt lives in agent.md next to this file, so it can be edited without touching code.
     SYSTEM_PROMPT = (Path(__file__).resolve().parent / "agent.md").read_text(encoding="utf-8").strip()
-
-    # Searched together for every law question (search_law_docs), with the name the agent sees.
-    LAW_COLLECTIONS = {
-        INSURANCE_COLLECTION: "Insurance Contract Act (VVG)",
-        CIVIL_CODE_COLLECTION: "Civil Code (BGB)",
-        GERMAN_LAW_COLLECTION: "Other German laws",
-    }
 
     def __init__(
         self,
@@ -97,8 +88,7 @@ class RagAgent:
         require_search: bool = False,
         use_guard: bool = True,
     ):
-        """chunks_retrieved: how many chunks one search of one collection returns
-        (a law search returns up to this many per law collection).
+        """chunks_retrieved: how many chunks each search tool call returns.
 
         use_guard=True checks every new question for jailbreaks and prompt injection
         (SafeGuardMiddleware) before the agent runs.
@@ -122,10 +112,6 @@ class RagAgent:
         """Search one collection with this agent's selection_mode."""
         return self.files.search(collection_name, query, self.selection_mode, self.chunks_retrieved)
 
-    def search_all_laws(self, query: str) -> dict[str, list[Document]]:
-        """Search every law collection: {law name: its chunks}, in LAW_COLLECTIONS order."""
-        return {law: self.search_collection(name, query) for name, law in self.LAW_COLLECTIONS.items()}
-
     @staticmethod
     def citation(doc: Document) -> str:
         """'englisch_vvg.pdf, p. 13' for a chunk.
@@ -137,22 +123,24 @@ class RagAgent:
         page = doc.metadata.get("page")
         return f"{file}, p. {page + 1}" if isinstance(page, int) else file
 
+    @staticmethod
+    def source_label(doc: Document) -> str:
+        """'BGB · englisch_bgb.pdf, p. 31' for a law chunk; just the citation otherwise."""
+        law = doc.metadata.get("law")
+        return f"{law} · {RagAgent.citation(doc)}" if law else RagAgent.citation(doc)
+
+    @classmethod
+    def passage_text(cls, doc: Document) -> str:
+        """One passage as the agent sees it: its citation, its law (if any), then the text."""
+        law = doc.metadata.get("law")
+        return f"Source: ({cls.citation(doc)})\n" + (f"Law: {law}\n" if law else "") + doc.page_content
+
     @classmethod
     def format_results(cls, results: list[Document]) -> str:
         """Turn search results into text the agent can read, each passage headed by its citation."""
         if not results:
             return "No matching passages found."
-        return "\n\n---\n\n".join(
-            f"Source: ({cls.citation(doc)})\n{doc.page_content}" for doc in results
-        )
-
-    @classmethod
-    def format_law_results(cls, results_by_law: dict[str, list[Document]]) -> str:
-        """One block per law collection, so the agent sees where each passage comes from
-        and which laws had nothing on the query."""
-        return "\n\n".join(
-            f"=== {law} ===\n{cls.format_results(docs)}" for law, docs in results_by_law.items()
-        )
+        return "\n\n---\n\n".join(cls.passage_text(doc) for doc in results)
 
     def _build_agent(self):
         """Create the LangChain agent with its two search tools: laws and medicine."""
@@ -163,23 +151,22 @@ class RagAgent:
 
         @tool(parse_docstring=True, response_format="content_and_artifact")
         def search_law_docs(query: str) -> tuple[str, list[Document]]:
-            """Search ALL German law documents for passages relevant to a query.
+            """Search ALL uploaded German laws for passages relevant to a query.
 
-            Every call searches the Insurance Contract Act (VVG), the Civil Code (BGB) and
-            all other uploaded German laws (e.g. StGB, HGB, GmbHG, Grundgesetz, labour,
-            tenancy, tax or administrative law) and returns the best passages of each,
-            grouped by law. Use it for every question about German law.
+            One search covers every law in the documents, e.g. the Civil Code (BGB), the
+            Insurance Contract Act (VVG), the Criminal Code (StGB), the Road Traffic Act
+            (StVG) and any other uploaded law. Use it for every question about German law.
 
             Args:
                 query: Search query, e.g. "When can a policyholder cancel the policy?",
                     "general limitation period" or "section 242 StGB".
 
             Returns:
-                The most relevant passages per law, each labelled with its file and page number.
+                The most relevant passages from all laws, each labelled with its file,
+                page number and law.
             """
-            results_by_law = self.search_all_laws(query)
-            docs = [doc for law_docs in results_by_law.values() for doc in law_docs]
-            return self.format_law_results(results_by_law), docs
+            docs = self.search_collection(LAW_COLLECTION, query)
+            return self.format_results(docs), docs
 
         @tool(parse_docstring=True, response_format="content_and_artifact")
         def search_medicine_docs(query: str) -> tuple[str, list[Document]]:
@@ -250,7 +237,7 @@ if __name__ == "__main__":
     files = FilesEmbeddings()
 
     # Documents are uploaded on the settings page; warn if a collection is still empty.
-    for collection_name in (INSURANCE_COLLECTION, CIVIL_CODE_COLLECTION, GERMAN_LAW_COLLECTION, MEDICINE_COLLECTION):
+    for collection_name in (LAW_COLLECTION, MEDICINE_COLLECTION):
         if files.load_chroma_db(collection_name)._collection.count() == 0:
             print(f"Note: '{collection_name}' is empty. Upload its PDFs on the settings page.")
 

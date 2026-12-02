@@ -6,12 +6,13 @@ Opened from main_app.py after login, or on its own:
 """
 
 import os
+from collections import Counter
 
 import streamlit as st
 
 from llmragap.agent_models import default_index, list_embedding_models
 from llmragap.app_resources import COLLECTIONS, EMBEDDING_MODEL_KEY, current_embedding_model, get_files_embeddings
-from llmragap.files_embeddings import DEFAULT_EMBEDDING_MODEL
+from llmragap.files_embeddings import DEFAULT_EMBEDDING_MODEL, LAW_COLLECTION, law_name_from_file
 from llmragap.session_cost import init_session_costs, money, save_session_cost, show_cost_save_error
 
 EMBEDDING_WIDGET_KEY = "embedding_model_select"  # the selectbox's own key
@@ -75,6 +76,18 @@ def render_overview() -> None:
     counts = {label: chunk_count(name) for label, name in COLLECTIONS.items()}
     for col, (label, count) in zip(st.columns(len(counts)), counts.items()):
         col.metric(label, "?" if count is None else f"{count:,}", help="Chunks stored", border=True)
+    laws = chunks_per_law()
+    if laws:
+        st.caption("German laws: " + " · ".join(f"**{law}** {n:,}" for law, n in laws.items()))
+
+
+def chunks_per_law() -> dict[str, int]:
+    """How many chunks of each law are in the law collection, largest first."""
+    try:
+        metadatas = get_files_embeddings().load_chroma_db(LAW_COLLECTION).get(include=["metadatas"])["metadatas"]
+    except Exception:
+        return {}
+    return dict(Counter((m or {}).get("law", "unknown") for m in metadatas).most_common())
 
 
 # ---------- adding files ----------
@@ -109,8 +122,10 @@ def show_blocked_chunks(container, name: str, blocked: list[dict]) -> None:
             st.text(b["text"])
 
 
-def add_files(uploads, collection_name: str, replace: bool) -> None:
-    """Embed each uploaded PDF into the collection and report what happened."""
+def add_files(uploads, collection_name: str, replace: bool, law: str = "") -> None:
+    """Embed each uploaded PDF into the collection and report what happened.
+
+    law: law name for the law collection; empty = guessed from each file name."""
     vectors = get_files_embeddings()
     n_files = len(uploads)
     multiple = n_files > 1
@@ -134,9 +149,9 @@ def add_files(uploads, collection_name: str, replace: bool) -> None:
         try:
             file_path = save_upload(upload)
             if replace:
-                count = vectors.update_document(collection_name, file_path, progress=show_progress)
+                count = vectors.update_document(collection_name, file_path, progress=show_progress, law=law)
             else:
-                count = vectors.add_document(collection_name, file_path, progress=show_progress)
+                count = vectors.add_document(collection_name, file_path, progress=show_progress, law=law)
         except Exception as e:
             totals["failed"] += 1
             results.error(f"{name}: {e}")
@@ -152,7 +167,10 @@ def add_files(uploads, collection_name: str, replace: bool) -> None:
                 totals["tokens"] += usage["tokens"]
                 totals["cost_usd"] += usage["cost_usd"]
                 action = "stored" if replace else "added"
-                results.success(f"{name}: {count} chunks {action} in '{collection_name}' ({format_cost(usage)}).")
+                law_note = f" as law **{law.strip() or law_name_from_file(name)}**" if collection_name == LAW_COLLECTION else ""
+                results.success(
+                    f"{name}: {count} chunks {action} in '{collection_name}'{law_note} ({format_cost(usage)})."
+                )
                 st.session_state.upload_costs.append(
                     {"file": name, "collection": collection_name, "chunks": count, **usage}
                 )
@@ -182,6 +200,13 @@ def render_upload_form() -> None:
             help="Select or drop several PDFs at once; they are embedded one after another.",
         )
         collection_label = st.selectbox("Collection", list(COLLECTIONS))
+        law = st.text_input(
+            "Law name (German laws only, optional)",
+            placeholder="e.g. BGB, StGB, Mietrecht",
+            help="Stored with every chunk and shown in answers. Leave empty to take it from the "
+            "file name: 'englisch_bgb.pdf' becomes BGB, 'German_Criminal_Code.pdf' becomes StGB. "
+            "With several files, leave it empty so each file gets its own name.",
+        )
         replace = st.checkbox(
             "Replace if already stored",
             help="Off: files already in the collection are skipped. "
@@ -193,7 +218,7 @@ def render_upload_form() -> None:
         if not uploads:
             st.warning("Choose at least one PDF first.")
         else:
-            add_files(uploads, COLLECTIONS[collection_label], replace)
+            add_files(uploads, COLLECTIONS[collection_label], replace, law)
 
     uploads_done = st.session_state.upload_costs
     if uploads_done:

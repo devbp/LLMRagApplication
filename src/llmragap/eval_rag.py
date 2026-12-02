@@ -115,9 +115,9 @@ class RagEvaluator:
 
         answer = messages[-1].text
         # The search tools return their chunks as the ToolMessage artifact (a list of
-        # Documents); each becomes "Source: (file, p. N)\n<text>", as the agent saw it.
+        # Documents); each becomes the passage text the agent saw ("Source: ...", "Law: ...", text).
         retrieved_chunks = [
-            f"Source: ({RagAgent.citation(doc)})\n{doc.page_content}"
+            RagAgent.passage_text(doc)
             for msg in messages
             if isinstance(msg, ToolMessage)
             for doc in (msg.artifact or [])

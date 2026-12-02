@@ -6,8 +6,8 @@ Chroma, so no embedding calls are made. Only the question/answer model is called
 The output is a JSON list of {"input", "expected_output", "context"} objects, which
 eval_rag.py can read directly:
     uv run python src/llmragap/generate_test_data_chroma.py
-    uv run python src/llmragap/generate_test_data_chroma.py --collection civil_code_docs --contexts 10
-    uv run python src/llmragap/eval_rag.py --input eval_data/insurance_docs_test_cases.json
+    uv run python src/llmragap/generate_test_data_chroma.py --collection medicine_docs --contexts 10
+    uv run python src/llmragap/eval_rag.py --input eval_data/law_docs_test_cases.json
 """
 
 import argparse
@@ -20,19 +20,13 @@ from deepeval.synthesizer import Synthesizer
 from dotenv import load_dotenv
 
 from llmragap.llm_costs import TrackedOpenRouterModel
-from llmragap.files_embeddings import (
-    CIVIL_CODE_COLLECTION,
-    GERMAN_LAW_COLLECTION,
-    INSURANCE_COLLECTION,
-    MEDICINE_COLLECTION,
-    FilesEmbeddings,
-)
+from llmragap.files_embeddings import LAW_COLLECTION, MEDICINE_COLLECTION, FilesEmbeddings
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(PROJECT_ROOT / ".env")
 
 MIN_CHUNK_CHARS = 300  # skip short chunks (headers, table of contents lines) as starting points
-COLLECTIONS = (INSURANCE_COLLECTION, CIVIL_CODE_COLLECTION, GERMAN_LAW_COLLECTION, MEDICINE_COLLECTION)
+COLLECTIONS = (LAW_COLLECTION, MEDICINE_COLLECTION)
 GENERATOR_MODEL = "openai/gpt-4o-mini"
 
 
@@ -108,7 +102,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Generate test cases from chunks stored in Chroma.")
     parser.add_argument(
         "--collection",
-        default=INSURANCE_COLLECTION,
+        default=LAW_COLLECTION,
         choices=COLLECTIONS,
         help="Chroma collection to read chunks from",
     )

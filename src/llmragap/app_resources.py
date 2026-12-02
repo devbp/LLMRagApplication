@@ -11,19 +11,15 @@ chat, test-case and settings pages of one session all use the same model.
 import streamlit as st
 
 from llmragap.files_embeddings import (
-    CIVIL_CODE_COLLECTION,
     DEFAULT_EMBEDDING_MODEL,
-    GERMAN_LAW_COLLECTION,
-    INSURANCE_COLLECTION,
+    LAW_COLLECTION,
     MEDICINE_COLLECTION,
     FilesEmbeddings,
 )
 
 # Label shown in the UI -> Chroma collection name.
 COLLECTIONS = {
-    "Insurance law (VVG)": INSURANCE_COLLECTION,
-    "Civil code (BGB)": CIVIL_CODE_COLLECTION,
-    "Other German laws": GERMAN_LAW_COLLECTION,
+    "German laws": LAW_COLLECTION,
     "Medicine": MEDICINE_COLLECTION,
 }
 
