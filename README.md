@@ -100,7 +100,9 @@ It is used in two places:
   "instructions" (about 2% of chunks in the current documents) also go to the classifier.
   Flagged chunks are not stored, and the settings page lists them with their page and text.
   Normal instructions in law and medicine texts ("Store below 25 °C", "The insurer must
-  notify…") are not flagged.
+  notify…") are not flagged. The check can be turned off per upload with the
+  "Safety-check chunks for prompt injection" checkbox (on by default), or in code with
+  `add_document(..., safety_check=False)`; then every chunk is stored unchecked.
 
 If the safety check itself fails (network or model error), it blocks rather than lets
 text through: the chat asks the user to try again, and the upload stores nothing.

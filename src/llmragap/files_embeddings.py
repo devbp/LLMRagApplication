@@ -261,13 +261,19 @@ class FilesEmbeddings:
         name = os.path.basename(file_path)
         return [f"{name}::chunk-{i}" for i in range(len(splits))]
 
-    def screen_chunks(self, pairs: list[tuple[str, Document]]) -> list[tuple[str, Document]]:
+    def screen_chunks(
+        self, pairs: list[tuple[str, Document]], safety_check: bool = True
+    ) -> list[tuple[str, Document]]:
         """Drop (id, chunk) pairs the guard flags as prompt injection; keep the rest.
 
         Flagged chunks are listed in last_blocked_chunks. The classifier's cost is added to
         the embedding cost, so it shows up in the upload's cost. Raises if the check fails,
-        before anything is stored.
+        before anything is stored. safety_check=False keeps every chunk unchecked.
         """
+        if not safety_check:
+            self.last_blocked_chunks = []
+            print("Safety check off: chunks are stored without checking for prompt injection.")
+            return pairs
         verdicts = self.guard.check_documents([doc.page_content for _, doc in pairs])
         check_cost = sum(v.cost_usd for v in verdicts)
         if check_cost:
@@ -320,16 +326,20 @@ class FilesEmbeddings:
         collection_name: str,
         progress: ProgressCallback | None = None,
         law: str | None = None,
+        safety_check: bool = True,
     ) -> Chroma:
         """Load a PDF, split it into chunks, embed them and store them in the given collection.
 
         law: law name for the law collection (default: guessed from the file name).
+        safety_check=False skips the prompt-injection check.
         Chunks the guard flags as prompt injection are not stored (see last_blocked_chunks).
         """
         all_splits = self.split_for(collection_name, file_path, law)
         vector_store = self.load_chroma_db(collection_name)
         with self.track_upload_cost():
-            pairs = self.screen_chunks(list(zip(self.make_chunk_ids(file_path, all_splits), all_splits)))
+            pairs = self.screen_chunks(
+                list(zip(self.make_chunk_ids(file_path, all_splits), all_splits)), safety_check
+            )
             self.store_chunks(vector_store, to_add=pairs, progress=progress)
         self._keyword_indexes.pop(collection_name, None)
         print(f"Stored {len(pairs)} chunks in '{collection_name}'.")
@@ -351,6 +361,7 @@ class FilesEmbeddings:
         file_name: str,
         progress: ProgressCallback | None = None,
         law: str | None = None,
+        safety_check: bool = True,
     ) -> int:
         """Re-embed one file and update its chunks in place with Chroma's update_documents().
 
@@ -370,6 +381,8 @@ class FilesEmbeddings:
             progress: Optional progress(done, total) callback, called after each batch of chunks.
             law: Law name stored with each chunk of the law collection, e.g. "StGB"
                 (default: guessed from the file name). Ignored for other collections.
+            safety_check: Check chunks for prompt injection before embedding (default
+                True); False stores every chunk unchecked.
 
         Returns:
             Number of chunks now stored for the file.
@@ -384,7 +397,9 @@ class FilesEmbeddings:
         old_ids = set(vector_store.get(where={"source": file_path})["ids"])
 
         with self.track_upload_cost():
-            pairs = self.screen_chunks(list(zip(self.make_chunk_ids(file_path, new_splits), new_splits)))
+            pairs = self.screen_chunks(
+                list(zip(self.make_chunk_ids(file_path, new_splits), new_splits)), safety_check
+            )
             new_ids = {i for i, _ in pairs}
             to_update = [(i, d) for i, d in pairs if i in old_ids]
             to_add = [(i, d) for i, d in pairs if i not in old_ids]
@@ -406,6 +421,7 @@ class FilesEmbeddings:
         file_name: str,
         progress: ProgressCallback | None = None,
         law: str | None = None,
+        safety_check: bool = True,
     ) -> int:
         """Add a new PDF to an existing collection without touching what's already there.
 
@@ -420,6 +436,8 @@ class FilesEmbeddings:
             progress: Optional progress(done, total) callback, called after each batch of chunks.
             law: Law name stored with each chunk of the law collection, e.g. "StGB"
                 (default: guessed from the file name). Ignored for other collections.
+            safety_check: Check chunks for prompt injection before embedding (default
+                True); False stores every chunk unchecked.
 
         Returns:
             Number of chunks added (0 if the file was already stored).
@@ -436,7 +454,9 @@ class FilesEmbeddings:
 
         new_splits = self.split_for(collection_name, file_path, law)
         with self.track_upload_cost():
-            pairs = self.screen_chunks(list(zip(self.make_chunk_ids(file_path, new_splits), new_splits)))
+            pairs = self.screen_chunks(
+                list(zip(self.make_chunk_ids(file_path, new_splits), new_splits)), safety_check
+            )
             self.store_chunks(vector_store, to_add=pairs, progress=progress)
         self._keyword_indexes.pop(collection_name, None)
         print(f"Added {len(pairs)} chunks of {os.path.basename(file_path)} to '{collection_name}'.")

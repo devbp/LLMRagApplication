@@ -122,10 +122,11 @@ def show_blocked_chunks(container, name: str, blocked: list[dict]) -> None:
             st.text(b["text"])
 
 
-def add_files(uploads, collection_name: str, replace: bool, law: str = "") -> None:
+def add_files(uploads, collection_name: str, replace: bool, law: str = "", safety_check: bool = True) -> None:
     """Embed each uploaded PDF into the collection and report what happened.
 
-    law: law name for the law collection; empty = guessed from each file name."""
+    law: law name for the law collection; empty = guessed from each file name.
+    safety_check: check chunks for prompt injection before embedding them."""
     vectors = get_files_embeddings()
     n_files = len(uploads)
     multiple = n_files > 1
@@ -138,7 +139,8 @@ def add_files(uploads, collection_name: str, replace: bool, law: str = "") -> No
     for index, upload in enumerate(uploads):
         name = os.path.basename(upload.name)
         label = f"{name} ({index + 1}/{n_files})" if multiple else name
-        file_bar.progress(0, text=f"{label}: reading, splitting and safety-checking PDF...")
+        step = "reading, splitting and safety-checking" if safety_check else "reading and splitting"
+        file_bar.progress(0, text=f"{label}: {step} PDF...")
 
         def show_progress(done: int, total: int, index=index, label=label) -> None:
             fraction = done / total if total else 1.0
@@ -149,9 +151,13 @@ def add_files(uploads, collection_name: str, replace: bool, law: str = "") -> No
         try:
             file_path = save_upload(upload)
             if replace:
-                count = vectors.update_document(collection_name, file_path, progress=show_progress, law=law)
+                count = vectors.update_document(
+                    collection_name, file_path, progress=show_progress, law=law, safety_check=safety_check
+                )
             else:
-                count = vectors.add_document(collection_name, file_path, progress=show_progress, law=law)
+                count = vectors.add_document(
+                    collection_name, file_path, progress=show_progress, law=law, safety_check=safety_check
+                )
         except Exception as e:
             totals["failed"] += 1
             results.error(f"{name}: {e}")
@@ -168,8 +174,10 @@ def add_files(uploads, collection_name: str, replace: bool, law: str = "") -> No
                 totals["cost_usd"] += usage["cost_usd"]
                 action = "stored" if replace else "added"
                 law_note = f" as law **{law.strip() or law_name_from_file(name)}**" if collection_name == LAW_COLLECTION else ""
+                check_note = "" if safety_check else " · not safety-checked"
                 results.success(
-                    f"{name}: {count} chunks {action} in '{collection_name}'{law_note} ({format_cost(usage)})."
+                    f"{name}: {count} chunks {action} in '{collection_name}'{law_note} "
+                    f"({format_cost(usage)}){check_note}."
                 )
                 st.session_state.upload_costs.append(
                     {"file": name, "collection": collection_name, "chunks": count, **usage}
@@ -212,13 +220,21 @@ def render_upload_form() -> None:
             help="Off: files already in the collection are skipped. "
             "On: their chunks are re-embedded and updated in place.",
         )
+        safety_check = st.checkbox(
+            "Safety-check chunks for prompt injection",
+            value=True,
+            help="On: every chunk is checked with free patterns, and chunks that mention AI or "
+            "instructions also by a small classifier model (adds a little time and cost); "
+            "flagged chunks are not stored. Off: everything is stored unchecked. Only turn it "
+            "off for files you trust.",
+        )
         submitted = st.form_submit_button("Add to database", icon=":material/upload:", type="primary", width="stretch")
 
     if submitted:
         if not uploads:
             st.warning("Choose at least one PDF first.")
         else:
-            add_files(uploads, COLLECTIONS[collection_label], replace, law)
+            add_files(uploads, COLLECTIONS[collection_label], replace, law, safety_check)
 
     uploads_done = st.session_state.upload_costs
     if uploads_done:
@@ -263,7 +279,7 @@ def render_reset_form() -> None:
 st.set_page_config(page_title="Settings", page_icon=":material/settings:")
 init_session_costs()  # upload costs are part of the session cost
 show_cost_save_error()
-st.title(":material/settings: Settings")
+st.title(":material/settings: Vector Database Settings")
 
 render_embedding_model()
 st.divider()
