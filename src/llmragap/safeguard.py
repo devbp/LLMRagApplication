@@ -46,12 +46,15 @@ PARALLEL_CHECKS = 8  # document chunks classified at the same time
 
 @dataclass(frozen=True)
 class Verdict:
+    """Result of one safety check: the label, why it was given, and what the check cost."""
+
     label: str           # SAFE, JAILBREAK or INJECTION
     reason: str          # "pattern: <name>" or "classifier"
     cost_usd: float = 0.0
 
     @property
     def blocked(self) -> bool:
+        """True for JAILBREAK and INJECTION: the text must not reach the agent or the database."""
         return self.label != SAFE
 
 

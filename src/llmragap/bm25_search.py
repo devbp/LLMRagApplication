@@ -50,12 +50,14 @@ class KeywordIndex:
     """BM25 index over a fixed list of texts; build once, search many times."""
 
     def __init__(self, corpus: list[str]):
+        """Tokenize every text once and build the BM25 index (none for an empty corpus)."""
         self.tokenized = [tokenize(doc) for doc in corpus]
         self.word_sets = [set(words) for words in self.tokenized]
         # BM25Okapi can't be built from an empty corpus.
         self.bm25 = BM25Okapi(self.tokenized) if corpus else None
 
     def __len__(self) -> int:
+        """Number of texts in the index."""
         return len(self.tokenized)
 
     def search(

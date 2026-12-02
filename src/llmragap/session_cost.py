@@ -41,6 +41,8 @@ def add_run_cost(kind: str, cases: int, tokens: int, usd: float) -> None:
 
 
 def session_total_usd() -> float:
+    """Everything this session cost in USD: chat answers, search and upload embeddings,
+    test generation and evaluation."""
     ss = st.session_state
     return (
         ss.chat_costs["agent_usd"]

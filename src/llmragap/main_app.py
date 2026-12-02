@@ -63,6 +63,7 @@ def log_out() -> None:
 
 
 def login_form() -> None:
+    """Username/password form; on success the session is marked as logged in."""
     with st.form("login_form"):
         username = st.text_input("Username")
         password = st.text_input("Password", type="password")
@@ -83,6 +84,7 @@ def login_form() -> None:
 
 
 def create_account_form() -> None:
+    """Sign-up form: checks the passwords match, creates the user via the API, then logs in."""
     with st.form("create_account_form"):
         username = st.text_input(
             "Username", help="3–50 characters: letters, digits, dot, dash or underscore."
@@ -110,6 +112,7 @@ def create_account_form() -> None:
 
 
 def login_page() -> None:
+    """The only page shown before login: 'Log in' and 'Create account' tabs."""
     st.title("Welcome")
     login_tab, create_tab = st.tabs([":material/login: Log in", ":material/person_add: Create account"])
     with login_tab:

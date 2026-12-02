@@ -1,3 +1,18 @@
+"""Login and cost API for the Streamlit app (FastAPI + Supabase).
+
+Endpoints:
+    GET  /health                    - liveness check
+    POST /auth/login                - check a username and password
+    POST /auth/users                - create a user (admin key when REQUIRE_ADMIN_KEY)
+    PUT  /sessions/{id}/cost        - save a chat session's running cost totals
+
+Passwords are stored as bcrypt hashes in the app_users table. Supabase is reached with
+the service-role key, which stays on this server; the Streamlit app only talks to this API.
+
+Run:
+    uv run uvicorn llmragap.auth_api:app --port 8000
+"""
+
 import base64
 import json
 import logging
@@ -36,15 +51,21 @@ app = FastAPI(title="LLM Q&A auth API")
 
 
 class LoginRequest(BaseModel):
+    """Body of POST /auth/login."""
+
     username: str
     password: str
 
 
 class LoginResponse(BaseModel):
+    """Returned after a successful login: the username as stored."""
+
     username: str
 
 
 class CreateUserRequest(BaseModel):
+    """Body of POST /auth/users; validated before anything reaches the database."""
+
     # Letters, digits, dot, dash and underscore only, so names stay unambiguous.
     username: str = Field(min_length=3, max_length=50, pattern=r"^[A-Za-z0-9_.-]+$")
     password: str = Field(min_length=8)
@@ -52,12 +73,15 @@ class CreateUserRequest(BaseModel):
     @field_validator("password")
     @classmethod
     def password_fits_bcrypt(cls, value: str) -> str:
+        """Reject passwords bcrypt would silently cut off, instead of storing a weaker one."""
         if len(value.encode()) > 72:  # bcrypt only uses the first 72 bytes
             raise ValueError("Password must be at most 72 bytes long.")
         return value
 
 
 class CreateUserResponse(BaseModel):
+    """Returned after a user was created (201)."""
+
     username: str
 
 
@@ -82,6 +106,8 @@ class SessionCostRequest(BaseModel):
 
 
 class SessionCostResponse(BaseModel):
+    """Returned after saving a session's cost: the session and its total in USD."""
+
     session_id: uuid.UUID
     username: str
     total_usd: float
@@ -89,6 +115,11 @@ class SessionCostResponse(BaseModel):
 
 @lru_cache
 def get_supabase() -> Client:
+    """The Supabase client, created once (lru_cache) from SUPABASE_URL and the service-role key.
+
+    Raises RuntimeError if the settings are missing or a public key was configured by
+    mistake, which would otherwise fail later with confusing row-level-security errors.
+    """
     url = os.getenv("SUPABASE_URL")
     key = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
     if not url or not key:
@@ -118,10 +149,12 @@ def _is_public_key(key: str) -> bool:
 
 
 def hash_password(password: str) -> str:
+    """bcrypt hash (with a new random salt) of a password, as text for the database."""
     return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
 
 
 def verify_password(password: str, password_hash: bytes) -> bool:
+    """True if the password matches the stored bcrypt hash; False on mismatch or bad input."""
     try:
         return bcrypt.checkpw(password.encode(), password_hash)
     except ValueError:
@@ -131,11 +164,17 @@ def verify_password(password: str, password_hash: bytes) -> bool:
 
 @app.get("/health")
 def health() -> dict[str, str]:
+    """Liveness check; does not touch the database."""
     return {"status": "ok"}
 
 
 @app.post("/auth/login", response_model=LoginResponse)
 def login(body: LoginRequest) -> LoginResponse:
+    """Check a username and password.
+
+    401 for a wrong username or password (the same message for both, and the same
+    time, so usernames can't be discovered); 503 if the database can't be reached.
+    """
     try:
         result = (
             get_supabase()

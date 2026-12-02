@@ -19,10 +19,12 @@ EMBEDDING_WIDGET_KEY = "embedding_model_select"  # the selectbox's own key
 
 
 def plural(n: int, word: str) -> str:
+    """'1 chunk', '3 chunks' (with thousands separators)."""
     return f"{n:,} {word}{'' if n == 1 else 's'}"
 
 
 def format_cost(usage: dict) -> str:
+    """'1,234 tokens, $0.000123' for a {"tokens", "cost_usd"} dict."""
     return f"{usage['tokens']:,} tokens, {money(usage['cost_usd'])}"
 
 
@@ -64,6 +66,7 @@ def render_embedding_model() -> None:
 
 
 def chunk_count(collection_name: str) -> int | None:
+    """Chunks stored in a collection for the current embedding model; None if it can't be read."""
     try:
         return get_files_embeddings().load_chroma_db(collection_name)._collection.count()
     except Exception:
@@ -71,6 +74,7 @@ def chunk_count(collection_name: str) -> int | None:
 
 
 def render_overview() -> None:
+    """Chunk count per collection, plus the chunks per law in the law collection."""
     st.subheader("Collections")
     st.caption(f"Chunks stored with `{current_embedding_model()}`")
     counts = {label: chunk_count(name) for label, name in COLLECTIONS.items()}
@@ -143,6 +147,8 @@ def add_files(uploads, collection_name: str, replace: bool, law: str = "", safet
         file_bar.progress(0, text=f"{label}: {step} PDF...")
 
         def show_progress(done: int, total: int, index=index, label=label) -> None:
+            """Called by FilesEmbeddings after each batch: move this file's bar and the overall bar.
+            (index and label are bound as defaults so each file's callback keeps its own values.)"""
             fraction = done / total if total else 1.0
             file_bar.progress(fraction, text=f"{label}: embedding {done}/{total} chunks")
             if overall:
@@ -199,6 +205,7 @@ def add_files(uploads, collection_name: str, replace: bool, law: str = "", safet
 
 
 def render_upload_form() -> None:
+    """Upload form (files, collection, law name, replace, safety check) and this session's uploads."""
     st.subheader("Add documents")
     with st.form("upload_form", clear_on_submit=True):
         uploads = st.file_uploader(
@@ -258,6 +265,7 @@ def reset_collection(collection_name: str) -> None:
 
 
 def render_reset_form() -> None:
+    """Form that empties a whole collection, guarded by a confirmation checkbox."""
     st.subheader("Reset collection")
     st.caption("Deletes every chunk in the collection. The PDF files themselves are kept.")
     with st.form("reset_form", clear_on_submit=True):

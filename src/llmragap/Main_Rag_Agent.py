@@ -1,3 +1,16 @@
+"""The document-only RAG agent and its cost callback.
+
+RagAgent wraps a LangChain agent (create_agent) with two search tools:
+    search_law_docs       - one search over every uploaded German law (law_docs collection)
+    search_medicine_docs  - one search over the medicine documents (medicine_docs collection)
+The system prompt is in agent.md. Middleware blocks banned words and jailbreak/prompt
+injection attempts before the agent runs (beforegaurdrail.py).
+
+Storage and search are in files_embeddings.py. Run from the command line to ask sample
+questions against the documents already uploaded:
+    uv run python src/llmragap/Main_Rag_Agent.py [semantic|keyword|hybrid]
+"""
+
 import os
 import sys
 from pathlib import Path
@@ -40,12 +53,14 @@ class ChatCostCallback(BaseCallbackHandler):
     """
 
     def __init__(self):
+        """Start all counters at zero; use one instance per agent run."""
         self.calls = 0
         self.input_tokens = 0
         self.output_tokens = 0
         self.cost_usd = 0.0
 
     def on_llm_end(self, response: LLMResult, **kwargs) -> None:
+        """LangChain hook after each model call: add its tokens and billed cost."""
         for generations in response.generations:
             for gen in generations:
                 message = getattr(gen, "message", None)
@@ -58,6 +73,7 @@ class ChatCostCallback(BaseCallbackHandler):
                 self.cost_usd += float(message.response_metadata.get("cost") or 0.0)
 
     def as_dict(self) -> dict:
+        """The totals as {"calls", "input_tokens", "output_tokens", "cost_usd"} (shown under each answer)."""
         return {
             "calls": self.calls,
             "input_tokens": self.input_tokens,

@@ -31,6 +31,7 @@ GENERATOR_MODEL = "openai/gpt-4o-mini"
 
 
 def default_output(collection_name: str) -> Path:
+    """Where test cases for a collection are saved: eval_data/<collection>_test_cases.json."""
     return PROJECT_ROOT / "eval_data" / f"{collection_name}_test_cases.json"
 
 
@@ -99,6 +100,7 @@ def save_test_cases(cases: list[dict], output: Path) -> Path:
 
 
 def main() -> None:
+    """Command line: build contexts from a collection, generate test cases, save them as JSON."""
     parser = argparse.ArgumentParser(description="Generate test cases from chunks stored in Chroma.")
     parser.add_argument(
         "--collection",

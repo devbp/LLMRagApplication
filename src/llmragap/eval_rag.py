@@ -61,6 +61,9 @@ class RagEvaluator:
         judge_model: str = JUDGE_MODEL,
         threshold: float = 0.7,
     ):
+        """rag_agent: the agent under test. judge_model: OpenRouter model that scores the
+        answers. threshold: minimum score (0-1) for a metric to pass; a test case passes
+        only if all four metrics pass."""
         self.rag_agent = rag_agent
         # The model that grades the answers (not the one being tested); it adds up its own cost.
         self.judge = TrackedOpenRouterModel(model=judge_model, api_key=os.getenv("OPENROUTER_API_KEY"))
@@ -190,6 +193,7 @@ class RagEvaluator:
             )
 
         def average(name: str) -> float | None:
+            """Mean score of one metric over the cases that have a score (None if none do)."""
             scores = [c["metrics"][name]["score"] for c in cases
                       if name in c["metrics"] and c["metrics"][name]["score"] is not None]
             return round(sum(scores) / len(scores), 3) if scores else None
@@ -252,6 +256,7 @@ class RagEvaluator:
 
 
 def main() -> None:
+    """Command line: run a test-case JSON through the agent and save the scored results."""
     parser = argparse.ArgumentParser(description="Evaluate the law RAG agent with DeepEval.")
     parser.add_argument("--mode", choices=SEARCH_MODES, default=DEFAULT_SELECTION_MODE, help="search mode")
     parser.add_argument("--input", default=DEFAULT_INPUT_JSON, help="JSON list of {input, expected_output} test cases")

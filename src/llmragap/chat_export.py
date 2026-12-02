@@ -51,6 +51,7 @@ class ChatPdf(FPDF):
     """A4 PDF with a Unicode font (when one is found) and page numbers in the footer."""
 
     def __init__(self, title: str):
+        """Use the first Unicode TTF font found (FONT_CANDIDATES), else Helvetica; set margins."""
         super().__init__(format="A4")
         self.doc_title = title
         self.font_name = "Helvetica"
@@ -71,13 +72,16 @@ class ChatPdf(FPDF):
         return text
 
     def style(self, size: float, bold: bool = False, color: tuple[int, int, int] = BLACK) -> None:
+        """Set font size, weight and colour for the text written next."""
         self.set_font(self.font_name, "B" if bold else "", size)
         self.set_text_color(*color)
 
     def write_line(self, text: str, height: float = 5.5) -> None:
+        """Write text across the full width, wrapping as needed, then move to the next line."""
         self.multi_cell(0, height, self.text_for_font(text), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
 
     def footer(self) -> None:
+        """fpdf2 hook, called on every page: '<title> · page N/total' at the bottom."""
         self.set_y(-12)
         self.style(8, color=GRAY)
         self.cell(0, 6, self.text_for_font(f"{self.doc_title} · page {self.page_no()}/{{nb}}"), align="C")

@@ -1,3 +1,12 @@
+"""Agent middleware that runs before the agent and can end a run early.
+
+ContentFilterMiddleware: free keyword filter (banned words, whole words only).
+SafeGuardMiddleware:     jailbreak / prompt-injection check (patterns + classifier, see safeguard.py).
+
+Both look only at the latest user message and, when they block it, return a fixed
+answer with jump_to="end", so the chat model and the search tools never run.
+"""
+
 import re
 from typing import Any
 
@@ -29,6 +38,7 @@ class ContentFilterMiddleware(AgentMiddleware):
     """
 
     def __init__(self, banned_keywords: list[str]):
+        """Compile the keywords into one case-insensitive, whole-word regex."""
         super().__init__()
         self.banned_keywords = [kw.lower() for kw in banned_keywords]
         self.pattern = re.compile(
@@ -37,6 +47,7 @@ class ContentFilterMiddleware(AgentMiddleware):
 
     @hook_config(can_jump_to=["end"])
     def before_agent(self, state: AgentState, runtime: Runtime) -> dict[str, Any] | None:
+        """End the run with a refusal if the latest question has a banned word; else None (continue)."""
         last_question = latest_question(state)
         if last_question is None:
             return None
@@ -63,11 +74,14 @@ class SafeGuardMiddleware(AgentMiddleware):
     UNAVAILABLE = "The safety check is unavailable right now, so your message was not processed. Please try again."
 
     def __init__(self, guard: SafeGuard):
+        """guard: the SafeGuard that classifies each new question."""
         super().__init__()
         self.guard = guard
 
     @hook_config(can_jump_to=["end"])
     def before_agent(self, state: AgentState, runtime: Runtime) -> dict[str, Any] | None:
+        """End the run if the latest question is a jailbreak or injection, or if the check
+        itself fails (fail closed); return None to let the agent run."""
         last_question = latest_question(state)
         if last_question is None:
             return None

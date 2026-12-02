@@ -46,6 +46,7 @@ class ChatApp:
     MAX_TOOL_OUTPUT_CHARS = 2000  # tool outputs longer than this are cut off in the UI
 
     def __init__(self):
+        """Create the per-session state on first run; search mode and model are set by the sidebar."""
         if "messages" not in st.session_state:
             st.session_state.messages = []
         init_session_costs()  # upload_costs, chat_costs, session_id, ... (shared with other pages)
@@ -110,6 +111,7 @@ class ChatApp:
     # --- UI parts ---
 
     def render_header(self) -> None:
+        """Page config, title and a caption saying what the chat can answer."""
         # wide layout so the chat and the tools panel on the right both have room
         st.set_page_config(page_title=self.TITLE, page_icon=":material/smart_toy:", layout="wide")
         st.title(f":material/smart_toy: {self.TITLE}")
@@ -120,6 +122,7 @@ class ChatApp:
         )
 
     def render_sidebar(self) -> None:
+        """Sidebar controls: search mode, agent model, clear chat, PDF export and the session cost."""
         with st.sidebar:
             self.selection_mode = st.segmented_control(
                 "Document search mode",
@@ -161,10 +164,12 @@ class ChatApp:
 
     @staticmethod
     def plural(n: int, word: str) -> str:
+        """'1 answer', '3 answers' (with thousands separators)."""
         return f"{n:,} {word}{'' if n == 1 else 's'}"
 
     @classmethod
     def format_cost(cls, usage: dict) -> str:
+        """'1,234 tokens, $0.000123' for a {"tokens", "cost_usd"} dict."""
         return f"{usage['tokens']:,} tokens, {cls.money(usage['cost_usd'])}"
 
     @staticmethod
@@ -207,6 +212,7 @@ class ChatApp:
                 st.caption(f"{u['file']}: {u['chunks']} chunks · {self.format_cost(u)}")
 
     def clear_chat(self) -> None:
+        """Forget the conversation (costs stay) and rerun the page."""
         st.session_state.messages = []
         st.session_state.pop("suggestion", None)  # so the old suggestion isn't asked again
         st.rerun()
@@ -275,6 +281,7 @@ class ChatApp:
         )
 
     def render_history(self) -> None:
+        """Redraw every message so far; answers also show their tool calls and cost line."""
         for msg in self.messages:
             with st.chat_message(msg["role"]):
                 if msg["role"] == "assistant":
