@@ -91,6 +91,24 @@ def save_upload(upload) -> str:
     return file_path
 
 
+def show_blocked_chunks(container, name: str, blocked: list[dict]) -> None:
+    """Warn about chunks the safety check kept out of the database, with their text."""
+    if not blocked:
+        return
+    pages = sorted({b["page"] + 1 for b in blocked if isinstance(b["page"], int)})
+    where = f" (page {', '.join(map(str, pages))})" if pages else ""
+    container.warning(
+        f"{name}: {plural(len(blocked), 'chunk')}{where} not stored: they look like prompt "
+        "injection (instructions aimed at the AI).",
+        icon=":material/shield:",
+    )
+    with container.expander(f"Chunks not stored from {name}"):
+        for b in blocked:
+            page = f"p. {b['page'] + 1}" if isinstance(b["page"], int) else "page unknown"
+            st.caption(f"{page} · {b['label']} · {b['reason']}")
+            st.text(b["text"])
+
+
 def add_files(uploads, collection_name: str, replace: bool) -> None:
     """Embed each uploaded PDF into the collection and report what happened."""
     vectors = get_files_embeddings()
@@ -105,7 +123,7 @@ def add_files(uploads, collection_name: str, replace: bool) -> None:
     for index, upload in enumerate(uploads):
         name = os.path.basename(upload.name)
         label = f"{name} ({index + 1}/{n_files})" if multiple else name
-        file_bar.progress(0, text=f"{label}: reading and splitting PDF...")
+        file_bar.progress(0, text=f"{label}: reading, splitting and safety-checking PDF...")
 
         def show_progress(done: int, total: int, index=index, label=label) -> None:
             fraction = done / total if total else 1.0
@@ -123,7 +141,8 @@ def add_files(uploads, collection_name: str, replace: bool) -> None:
             totals["failed"] += 1
             results.error(f"{name}: {e}")
         else:
-            if not count:
+            show_blocked_chunks(results, name, vectors.last_blocked_chunks)
+            if not count and not vectors.last_blocked_chunks:
                 totals["skipped"] += 1
                 results.info(f"{name} is already in '{collection_name}', skipped (no cost).")
             else:

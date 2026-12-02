@@ -12,7 +12,8 @@ from langchain_core.documents import Document
 from langchain_core.messages import HumanMessage, ToolMessage
 from langchain_core.outputs import LLMResult
 
-from llmragap.beforegaurdrail import ContentFilterMiddleware
+from llmragap.beforegaurdrail import ContentFilterMiddleware, SafeGuardMiddleware
+from llmragap.safeguard import SafeGuard
 
 # Storage and search live in files_embeddings.py; these names are re-exported here
 # so `from llmragap.Main_Rag_Agent import FilesEmbeddings, ...` keeps working.
@@ -21,6 +22,7 @@ from llmragap.files_embeddings import (  # noqa: F401
     DATA_DIR,
     DEFAULT_CHUNKS_RETRIEVED,
     DEFAULT_SELECTION_MODE,
+    GERMAN_LAW_COLLECTION,
     INSURANCE_COLLECTION,
     MEDICINE_COLLECTION,
     PERSIST_DIR,
@@ -69,7 +71,8 @@ class ChatCostCallback(BaseCallbackHandler):
 class RagAgent:
     """A document-only agent (rules in agent.md):
 
-    - law questions       -> searches the insurance (VVG) and civil code (BGB) collections
+    - law questions       -> one tool searches ALL German law collections together:
+                             insurance (VVG), civil code (BGB) and other German laws
     - medicine questions  -> searches the medicine collection
     - follow-ups          -> reworks its previous answer without a new search
     - anything else       -> refuses with a fixed message; never answers from its own knowledge
@@ -78,6 +81,13 @@ class RagAgent:
     # The system prompt lives in agent.md next to this file, so it can be edited without touching code.
     SYSTEM_PROMPT = (Path(__file__).resolve().parent / "agent.md").read_text(encoding="utf-8").strip()
 
+    # Searched together for every law question (search_law_docs), with the name the agent sees.
+    LAW_COLLECTIONS = {
+        INSURANCE_COLLECTION: "Insurance Contract Act (VVG)",
+        CIVIL_CODE_COLLECTION: "Civil Code (BGB)",
+        GERMAN_LAW_COLLECTION: "Other German laws",
+    }
+
     def __init__(
         self,
         files_embeddings: FilesEmbeddings,
@@ -85,8 +95,13 @@ class RagAgent:
         model: str = "openrouter:openai/gpt-4o-mini",
         chunks_retrieved: int = DEFAULT_CHUNKS_RETRIEVED,
         require_search: bool = False,
+        use_guard: bool = True,
     ):
-        """chunks_retrieved: how many chunks each search tool call returns.
+        """chunks_retrieved: how many chunks one search of one collection returns
+        (a law search returns up to this many per law collection).
+
+        use_guard=True checks every new question for jailbreaks and prompt injection
+        (SafeGuardMiddleware) before the agent runs.
 
         require_search=True forces at least one search tool call before every answer
         (used by the evaluation, where every question is about the documents). The chat
@@ -99,20 +114,17 @@ class RagAgent:
         self.model = model
         self.chunks_retrieved = chunks_retrieved
         self.require_search = require_search
+        self.guard = SafeGuard() if use_guard else None
         self.chat_model = init_chat_model(model)
         self.agent = self._build_agent()
 
-    def search_insurance(self, query: str) -> list[Document]:
-        """Search the insurance collection with this agent's selection_mode."""
-        return self.files.search(INSURANCE_COLLECTION, query, self.selection_mode, self.chunks_retrieved)
+    def search_collection(self, collection_name: str, query: str) -> list[Document]:
+        """Search one collection with this agent's selection_mode."""
+        return self.files.search(collection_name, query, self.selection_mode, self.chunks_retrieved)
 
-    def search_civil_code(self, query: str) -> list[Document]:
-        """Search the civil code collection with this agent's selection_mode."""
-        return self.files.search(CIVIL_CODE_COLLECTION, query, self.selection_mode, self.chunks_retrieved)
-
-    def search_medicine(self, query: str) -> list[Document]:
-        """Search the medicine collection with this agent's selection_mode."""
-        return self.files.search(MEDICINE_COLLECTION, query, self.selection_mode, self.chunks_retrieved)
+    def search_all_laws(self, query: str) -> dict[str, list[Document]]:
+        """Search every law collection: {law name: its chunks}, in LAW_COLLECTIONS order."""
+        return {law: self.search_collection(name, query) for name, law in self.LAW_COLLECTIONS.items()}
 
     @staticmethod
     def citation(doc: Document) -> str:
@@ -134,44 +146,40 @@ class RagAgent:
             f"Source: ({cls.citation(doc)})\n{doc.page_content}" for doc in results
         )
 
+    @classmethod
+    def format_law_results(cls, results_by_law: dict[str, list[Document]]) -> str:
+        """One block per law collection, so the agent sees where each passage comes from
+        and which laws had nothing on the query."""
+        return "\n\n".join(
+            f"=== {law} ===\n{cls.format_results(docs)}" for law, docs in results_by_law.items()
+        )
+
     def _build_agent(self):
-        """Create the LangChain agent with the three search tools."""
+        """Create the LangChain agent with its two search tools: laws and medicine."""
 
         # response_format="content_and_artifact": each tool returns (text for the agent, the chunks).
-        # The agent only sees the text; the chat page reads the chunks (ToolMessage.artifact)
-        # to show them with their scores.
+        # The agent only sees the text; the chat page and the evaluation read the chunks
+        # (ToolMessage.artifact), e.g. to show them with their scores.
 
         @tool(parse_docstring=True, response_format="content_and_artifact")
-        def search_insurance_docs(query: str) -> tuple[str, list[Document]]:
-            """Search the Insurance Contract Act (VVG) for passages relevant to a query.
+        def search_law_docs(query: str) -> tuple[str, list[Document]]:
+            """Search ALL German law documents for passages relevant to a query.
 
-            Use this for questions about insurance policies, coverage, premiums,
-            cancellation of insurance contracts, and insurer or policyholder duties.
-
-            Args:
-                query: Search query, e.g. "When can a policyholder cancel the policy?" or "section 40".
-
-            Returns:
-                The most relevant passages, each labelled with its file and page number.
-            """
-            docs = self.search_insurance(query)
-            return self.format_results(docs), docs
-
-        @tool(parse_docstring=True, response_format="content_and_artifact")
-        def search_civil_code_docs(query: str) -> tuple[str, list[Document]]:
-            """Search the Civil Code (BGB) for passages relevant to a query.
-
-            Use this for general civil law questions: contracts, obligations, damages,
-            limitation periods, property, family law and inheritance.
+            Every call searches the Insurance Contract Act (VVG), the Civil Code (BGB) and
+            all other uploaded German laws (e.g. StGB, HGB, GmbHG, Grundgesetz, labour,
+            tenancy, tax or administrative law) and returns the best passages of each,
+            grouped by law. Use it for every question about German law.
 
             Args:
-                query: Search query, e.g. "What is the general limitation period?" or "section 195".
+                query: Search query, e.g. "When can a policyholder cancel the policy?",
+                    "general limitation period" or "section 242 StGB".
 
             Returns:
-                The most relevant passages, each labelled with its file and page number.
+                The most relevant passages per law, each labelled with its file and page number.
             """
-            docs = self.search_civil_code(query)
-            return self.format_results(docs), docs
+            results_by_law = self.search_all_laws(query)
+            docs = [doc for law_docs in results_by_law.values() for doc in law_docs]
+            return self.format_law_results(results_by_law), docs
 
         @tool(parse_docstring=True, response_format="content_and_artifact")
         def search_medicine_docs(query: str) -> tuple[str, list[Document]]:
@@ -186,7 +194,7 @@ class RagAgent:
             Returns:
                 The most relevant passages, each labelled with its file and page number.
             """
-            docs = self.search_medicine(query)
+            docs = self.search_collection(MEDICINE_COLLECTION, query)
             return self.format_results(docs), docs
 
         @wrap_model_call
@@ -200,15 +208,18 @@ class RagAgent:
                 request = request.override(tool_choice="any")  # OpenRouter: tool_choice="required"
             return handler(request)
 
-        # Middleware runs in list order: the content filter first, so a blocked
-        # question never reaches the model or the search tools.
+        # Middleware runs in list order: the filters first, so a blocked question never
+        # reaches the model or the search tools. The keyword filter is free; the SafeGuard
+        # (jailbreak / prompt injection) may call a small classifier model.
         middleware = [ContentFilterMiddleware(banned_keywords=["hack", "exploit", "malware"])]
+        if self.guard is not None:
+            middleware.append(SafeGuardMiddleware(self.guard))
         if self.require_search:
             middleware.append(force_search_first)
 
         return create_agent(
             model=self.chat_model,
-            tools=[search_insurance_docs, search_civil_code_docs, search_medicine_docs],
+            tools=[search_law_docs, search_medicine_docs],
             system_prompt=self.SYSTEM_PROMPT,
             middleware=middleware,
         )
@@ -239,7 +250,7 @@ if __name__ == "__main__":
     files = FilesEmbeddings()
 
     # Documents are uploaded on the settings page; warn if a collection is still empty.
-    for collection_name in (INSURANCE_COLLECTION, CIVIL_CODE_COLLECTION, MEDICINE_COLLECTION):
+    for collection_name in (INSURANCE_COLLECTION, CIVIL_CODE_COLLECTION, GERMAN_LAW_COLLECTION, MEDICINE_COLLECTION):
         if files.load_chroma_db(collection_name)._collection.count() == 0:
             print(f"Note: '{collection_name}' is empty. Upload its PDFs on the settings page.")
 

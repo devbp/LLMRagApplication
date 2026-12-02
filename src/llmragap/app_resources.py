@@ -13,6 +13,7 @@ import streamlit as st
 from llmragap.files_embeddings import (
     CIVIL_CODE_COLLECTION,
     DEFAULT_EMBEDDING_MODEL,
+    GERMAN_LAW_COLLECTION,
     INSURANCE_COLLECTION,
     MEDICINE_COLLECTION,
     FilesEmbeddings,
@@ -22,6 +23,7 @@ from llmragap.files_embeddings import (
 COLLECTIONS = {
     "Insurance law (VVG)": INSURANCE_COLLECTION,
     "Civil code (BGB)": CIVIL_CODE_COLLECTION,
+    "Other German laws": GERMAN_LAW_COLLECTION,
     "Medicine": MEDICINE_COLLECTION,
 }
 

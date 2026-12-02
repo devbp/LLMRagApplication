@@ -40,6 +40,7 @@ GENERATED = "generated"  # selectbox value for the test cases generated on this 
 COLLECTION_LABELS = {
     "insurance_docs": "Insurance (VVG)",
     "civil_code_docs": "Civil code (BGB)",
+    "german_law_docs": "Other German laws",
     "medicine_docs": "Medicine",
 }
 

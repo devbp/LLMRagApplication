@@ -55,10 +55,6 @@ JUDGE_MODEL = "openai/gpt-6-luna"  # OpenRouter model that scores the agent's an
 class RagEvaluator:
     """Runs JSON test cases through a RagAgent, scores them with DeepEval and saves the results."""
 
-    # format_results() in Main_Rag_Agent.py joins chunks with this separator.
-    CHUNK_SEPARATOR = "\n\n---\n\n"
-    NO_RESULTS = "No matching passages found."
-
     def __init__(
         self,
         rag_agent: RagAgent,
@@ -118,12 +114,13 @@ class RagEvaluator:
         self.agent_usage["search_usd"] += files.total_usage["cost_usd"] - search_before
 
         answer = messages[-1].text
+        # The search tools return their chunks as the ToolMessage artifact (a list of
+        # Documents); each becomes "Source: (file, p. N)\n<text>", as the agent saw it.
         retrieved_chunks = [
-            chunk
+            f"Source: ({RagAgent.citation(doc)})\n{doc.page_content}"
             for msg in messages
             if isinstance(msg, ToolMessage)
-            for chunk in msg.text.split(self.CHUNK_SEPARATOR)
-            if chunk.strip() and chunk.strip() != self.NO_RESULTS
+            for doc in (msg.artifact or [])
         ]
         return answer, retrieved_chunks
 

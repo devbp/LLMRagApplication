@@ -20,13 +20,19 @@ from deepeval.synthesizer import Synthesizer
 from dotenv import load_dotenv
 
 from llmragap.llm_costs import TrackedOpenRouterModel
-from llmragap.files_embeddings import CIVIL_CODE_COLLECTION, INSURANCE_COLLECTION, MEDICINE_COLLECTION, FilesEmbeddings
+from llmragap.files_embeddings import (
+    CIVIL_CODE_COLLECTION,
+    GERMAN_LAW_COLLECTION,
+    INSURANCE_COLLECTION,
+    MEDICINE_COLLECTION,
+    FilesEmbeddings,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(PROJECT_ROOT / ".env")
 
 MIN_CHUNK_CHARS = 300  # skip short chunks (headers, table of contents lines) as starting points
-COLLECTIONS = (INSURANCE_COLLECTION, CIVIL_CODE_COLLECTION, MEDICINE_COLLECTION)
+COLLECTIONS = (INSURANCE_COLLECTION, CIVIL_CODE_COLLECTION, GERMAN_LAW_COLLECTION, MEDICINE_COLLECTION)
 GENERATOR_MODEL = "openai/gpt-4o-mini"
 
 

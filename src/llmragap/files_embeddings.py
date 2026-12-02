@@ -23,6 +23,7 @@ from langchain_openai import OpenAIEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from llmragap.bm25_search import KeywordIndex
+from llmragap.safeguard import SafeGuard
 
 load_dotenv(find_dotenv())  # OPENROUTER_API_KEY from the project .env
 
@@ -33,6 +34,7 @@ DATA_DIR = "C:\\Users\\Lenovo\\Downloads\\llmragap\\example_data"
 # They are filled by uploading PDFs on the settings page.
 INSURANCE_COLLECTION = "insurance_docs"
 CIVIL_CODE_COLLECTION = "civil_code_docs"
+GERMAN_LAW_COLLECTION = "german_law_docs"  # any other German law (StGB, HGB, GG, ...)
 MEDICINE_COLLECTION = "medicine_docs"  # drug leaflets, guidelines, ...
 
 # How the search tools find passages. The user picks one:
@@ -67,7 +69,11 @@ class FilesEmbeddings:
         embedding_model: str = DEFAULT_EMBEDDING_MODEL,
         chunk_size: int = 1000,
         chunk_overlap: int = 200,
+        guard: SafeGuard | None = None,
     ):
+        """guard: checks every chunk for prompt injection before it is embedded (see
+        screen_chunks); defaults to SafeGuard(). SafeGuard(use_classifier=False) checks
+        the free patterns only."""
         self.persist_dir = persist_dir
         self.data_dir = data_dir
         self.embedding_model = embedding_model
@@ -77,6 +83,10 @@ class FilesEmbeddings:
         self._usage_lock = threading.Lock()
         self.total_usage = {"tokens": 0, "cost_usd": 0.0}
         self.last_upload_usage = {"tokens": 0, "cost_usd": 0.0}
+        self.guard = guard if guard is not None else SafeGuard()
+        # Chunks of the most recent upload that were not stored because the guard flagged
+        # them: [{"id", "page", "label", "reason", "text"}, ...]
+        self.last_blocked_chunks: list[dict] = []
         # The same embedding model must be used for storing and for searching.
         self.embeddings = OpenAIEmbeddings(
             model=embedding_model,
@@ -92,6 +102,7 @@ class FilesEmbeddings:
         # Opened collections, and keyword indexes built from their chunks.
         # Writing to a collection clears its keyword index so it is rebuilt.
         self._stores: dict[str, Chroma] = {}
+        self._open_lock = threading.Lock()  # see load_chroma_db
         # collection name -> (chunks, BM25 index over their text)
         self._keyword_indexes: dict[str, tuple[list[Document], KeywordIndex]] = {}
 
@@ -149,13 +160,19 @@ class FilesEmbeddings:
         return f"{collection_name}__{slug}"
 
     def load_chroma_db(self, collection_name: str) -> Chroma:
-        """Open a Chroma collection (once) without embedding anything new."""
+        """Open a Chroma collection (once) without embedding anything new.
+
+        The agent runs its search tools in parallel threads, and creating Chroma clients
+        at the same time fails ("Could not connect to tenant"), so opening is serialized.
+        """
         if collection_name not in self._stores:
-            self._stores[collection_name] = Chroma(
-                collection_name=self.chroma_name(collection_name),
-                embedding_function=self.embeddings,
-                persist_directory=self.persist_dir,
-            )
+            with self._open_lock:
+                if collection_name not in self._stores:  # another thread may have opened it
+                    self._stores[collection_name] = Chroma(
+                        collection_name=self.chroma_name(collection_name),
+                        embedding_function=self.embeddings,
+                        persist_directory=self.persist_dir,
+                    )
         return self._stores[collection_name]
 
     def is_already_embedded(self, collection_name: str) -> bool:
@@ -198,6 +215,33 @@ class FilesEmbeddings:
         name = os.path.basename(file_path)
         return [f"{name}::chunk-{i}" for i in range(len(splits))]
 
+    def screen_chunks(self, pairs: list[tuple[str, Document]]) -> list[tuple[str, Document]]:
+        """Drop (id, chunk) pairs the guard flags as prompt injection; keep the rest.
+
+        Flagged chunks are listed in last_blocked_chunks. The classifier's cost is added to
+        the embedding cost, so it shows up in the upload's cost. Raises if the check fails,
+        before anything is stored.
+        """
+        verdicts = self.guard.check_documents([doc.page_content for _, doc in pairs])
+        check_cost = sum(v.cost_usd for v in verdicts)
+        if check_cost:
+            with self._usage_lock:
+                self.total_usage["cost_usd"] += check_cost
+        self.last_blocked_chunks = [
+            {
+                "id": chunk_id,
+                "page": doc.metadata.get("page"),
+                "label": verdict.label,
+                "reason": verdict.reason,
+                "text": doc.page_content,
+            }
+            for (chunk_id, doc), verdict in zip(pairs, verdicts)
+            if verdict.blocked
+        ]
+        for blocked in self.last_blocked_chunks:
+            print(f"Not stored: {blocked['id']} ({blocked['label']}, {blocked['reason']})")
+        return [pair for pair, verdict in zip(pairs, verdicts) if not verdict.blocked]
+
     def store_chunks(
         self,
         vector_store: Chroma,
@@ -227,14 +271,17 @@ class FilesEmbeddings:
     def embed_into_chroma(
         self, file_path: str, collection_name: str, progress: ProgressCallback | None = None
     ) -> Chroma:
-        """Load a PDF, split it into chunks, embed them and store them in the given collection."""
+        """Load a PDF, split it into chunks, embed them and store them in the given collection.
+
+        Chunks the guard flags as prompt injection are not stored (see last_blocked_chunks).
+        """
         all_splits = self.split_pdf(file_path)
         vector_store = self.load_chroma_db(collection_name)
         with self.track_upload_cost():
-            pairs = list(zip(self.make_chunk_ids(file_path, all_splits), all_splits))
+            pairs = self.screen_chunks(list(zip(self.make_chunk_ids(file_path, all_splits), all_splits)))
             self.store_chunks(vector_store, to_add=pairs, progress=progress)
         self._keyword_indexes.pop(collection_name, None)
-        print(f"Stored {len(all_splits)} chunks in '{collection_name}'.")
+        print(f"Stored {len(pairs)} chunks in '{collection_name}'.")
         return vector_store
 
     def ensure_embedded(self, collection_name: str, file_path: str) -> None:
@@ -258,6 +305,8 @@ class FilesEmbeddings:
         - stored IDs no longer used -> deleted (the file now has fewer chunks, or the
                                        chunks were stored earlier with random IDs)
         Other files in the collection are untouched. A file never stored before is added.
+        Chunks the guard flags as prompt injection are not stored (see last_blocked_chunks);
+        if they were stored before, they are deleted.
 
         Args:
             collection_name: Collection to update, e.g. "insurance_docs".
@@ -273,16 +322,16 @@ class FilesEmbeddings:
         name = os.path.basename(file_path)
 
         new_splits = self.split_pdf(file_path)
-        new_ids = self.make_chunk_ids(file_path, new_splits)
 
         # IDs currently stored for this file (matched by the "source" metadata).
         old_ids = set(vector_store.get(where={"source": file_path})["ids"])
 
-        to_update = [(i, d) for i, d in zip(new_ids, new_splits) if i in old_ids]
-        to_add = [(i, d) for i, d in zip(new_ids, new_splits) if i not in old_ids]
-        to_delete = list(old_ids - set(new_ids))
-
         with self.track_upload_cost():
+            pairs = self.screen_chunks(list(zip(self.make_chunk_ids(file_path, new_splits), new_splits)))
+            new_ids = {i for i, _ in pairs}
+            to_update = [(i, d) for i, d in pairs if i in old_ids]
+            to_add = [(i, d) for i, d in pairs if i not in old_ids]
+            to_delete = list(old_ids - new_ids)  # includes chunks now flagged by the guard
             self.store_chunks(vector_store, to_add=to_add, to_update=to_update, progress=progress)
         if to_delete:
             vector_store.delete(ids=to_delete)
@@ -292,7 +341,7 @@ class FilesEmbeddings:
             f"{name} in '{collection_name}': updated {len(to_update)}, "
             f"added {len(to_add)}, deleted {len(to_delete)} chunks."
         )
-        return len(new_splits)
+        return len(pairs)
 
     def add_document(
         self, collection_name: str, file_name: str, progress: ProgressCallback | None = None
@@ -319,15 +368,16 @@ class FilesEmbeddings:
         if vector_store.get(where={"source": file_path}, limit=1)["ids"]:
             print(f"{os.path.basename(file_path)} is already in '{collection_name}', skipping.")
             self.last_upload_usage = {"tokens": 0, "cost_usd": 0.0}  # nothing embedded
+            self.last_blocked_chunks = []
             return 0
 
         new_splits = self.split_pdf(file_path)
         with self.track_upload_cost():
-            pairs = list(zip(self.make_chunk_ids(file_path, new_splits), new_splits))
+            pairs = self.screen_chunks(list(zip(self.make_chunk_ids(file_path, new_splits), new_splits)))
             self.store_chunks(vector_store, to_add=pairs, progress=progress)
         self._keyword_indexes.pop(collection_name, None)
-        print(f"Added {len(new_splits)} chunks of {os.path.basename(file_path)} to '{collection_name}'.")
-        return len(new_splits)
+        print(f"Added {len(pairs)} chunks of {os.path.basename(file_path)} to '{collection_name}'.")
+        return len(pairs)
 
     def reset_collection(self, collection_name: str) -> int:
         """Delete every chunk in a collection, leaving it empty (the collection itself stays).

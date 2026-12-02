@@ -1,7 +1,8 @@
 """Simple Streamlit chatbot for the RagAgent in Main_Rag_Agent.py.
 
-The agent answers law questions (VVG / BGB search), medicine questions (search of the
-uploaded medicine documents) only; other questions are refused (rules in agent.md).
+The agent answers German law questions (VVG, BGB and other uploaded German laws) and
+medicine questions (uploaded medicine documents) only; other questions are refused
+(rules in agent.md).
 Each answer shows which tools the agent used.
 Adding documents and resetting collections is on the settings page (settings_gui.py).
 
@@ -113,7 +114,8 @@ class ChatApp:
         st.set_page_config(page_title=self.TITLE, page_icon=":material/smart_toy:", layout="wide")
         st.title(f":material/smart_toy: {self.TITLE}")
         st.caption(
-            "Ask about German insurance law (VVG), civil law (BGB) or your uploaded medicine documents. "
+            "Ask about German law (insurance law, the Civil Code and any other uploaded German laws) "
+            "or your uploaded medicine documents. "
             "Answers come only from these documents; other questions are not answered."
         )
 

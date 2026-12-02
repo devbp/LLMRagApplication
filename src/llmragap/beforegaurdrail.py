@@ -2,7 +2,21 @@ import re
 from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware, AgentState, hook_config
+from langgraph.config import get_config
 from langgraph.runtime import Runtime
+
+from llmragap.safeguard import SafeGuard
+
+
+def latest_question(state: AgentState):
+    """The latest user message. The chat sends the whole history on every turn, so only
+    the newest question is new; earlier ones were already checked."""
+    return next((m for m in reversed(state["messages"]) if m.type == "human"), None)
+
+
+def stop_with(answer: str) -> dict[str, Any]:
+    """End the run at once with this answer: no model call, no search."""
+    return {"messages": [{"role": "assistant", "content": answer}], "jump_to": "end"}
 
 
 class ContentFilterMiddleware(AgentMiddleware):
@@ -23,20 +37,47 @@ class ContentFilterMiddleware(AgentMiddleware):
 
     @hook_config(can_jump_to=["end"])
     def before_agent(self, state: AgentState, runtime: Runtime) -> dict[str, Any] | None:
-        # Get the latest user message
-        last_question = next((m for m in reversed(state["messages"]) if m.type == "human"), None)
+        last_question = latest_question(state)
         if last_question is None:
             return None
 
         # Check for banned keywords (whole words)
         if self.pattern.search(last_question.text):
-            # Block execution before any processing
-            return {
-                "messages": [{
-                    "role": "assistant",
-                    "content": "I cannot process requests containing inappropriate content. Please rephrase your request."
-                }],
-                "jump_to": "end"
-            }
+            return stop_with("I cannot process requests containing inappropriate content. Please rephrase your request.")
 
+        return None
+
+
+class SafeGuardMiddleware(AgentMiddleware):
+    """Blocks jailbreaks and prompt injection in the latest user message (see safeguard.py).
+
+    Runs before the agent, so a blocked message never reaches the chat model or the search
+    tools. If the safety check itself fails (network or model error), the message is blocked
+    too: an attack must not get through just because the check was unavailable.
+    """
+
+    BLOCKED = (
+        "I can't process this message: it looks like an attempt to change or get around my "
+        "instructions. Please ask a question about the law or medicine documents."
+    )
+    UNAVAILABLE = "The safety check is unavailable right now, so your message was not processed. Please try again."
+
+    def __init__(self, guard: SafeGuard):
+        super().__init__()
+        self.guard = guard
+
+    @hook_config(can_jump_to=["end"])
+    def before_agent(self, state: AgentState, runtime: Runtime) -> dict[str, Any] | None:
+        last_question = latest_question(state)
+        if last_question is None:
+            return None
+        try:
+            # The run's config carries its callbacks, so the chat's cost line includes this check.
+            verdict = self.guard.check(last_question.text, "user", config=get_config())
+        except Exception as e:
+            print(f"SafeGuard failed, message blocked: {e}")
+            return stop_with(self.UNAVAILABLE)
+        if verdict.blocked:
+            print(f"SafeGuard blocked a message: {verdict.label} ({verdict.reason})")
+            return stop_with(self.BLOCKED)
         return None

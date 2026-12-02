@@ -1,17 +1,23 @@
 # llmragap
 
-An app for building retrieval-augmented generation (RAG) systems from your own law and
-medical documents. Upload PDFs in the app, and an agent answers questions using only
-those documents, citing the file and page for each answer.
+An app for building retrieval-augmented generation (RAG) systems from your own German law
+and medical documents. Upload PDFs in the app, and an agent answers questions using only
+those documents, citing the file and page for each answer. Any area of German law can be
+covered: insurance law and the Civil Code have their own collections, and every other law
+(criminal, commercial, constitutional, labour, tenancy, tax, ...) goes into a general one.
 
 - **Upload:** on the settings page, upload PDFs into a collection: *Insurance law (VVG)*,
-  *Civil code (BGB)* or *Medicine* (drug leaflets, guidelines, ...). Each file is split
+  *Civil code (BGB)*, *Other German laws* (criminal code, commercial code, Basic Law,
+  labour or tenancy law, ...) or *Medicine* (drug leaflets, guidelines, ...). Each file is split
   into chunks, embedded through OpenRouter with the embedding model you choose, and stored
   in Chroma.
-- **Agent:** in the chat, the agent picks the right collection for the question, searches it
-  with semantic, keyword (BM25) or hybrid search, and answers with citations. Questions
+- **Agent:** in the chat, the agent picks the right collection(s) for the question (see
+  [Collections and search tools](#collections-and-search-tools)), searches them with
+  semantic, keyword (BM25) or hybrid search, and answers with citations. Questions
   the documents don't cover are refused. You can choose the chat model, and a side panel
   shows each search with its retrieved chunks and scores.
+- **Safety:** every chat message and every chunk of an uploaded PDF is checked for
+  jailbreaks and prompt injection (see [Safety guard](#safety-guard)).
 - **Evaluation:** generate test cases from the stored chunks, then let DeepEval score the
   agent's answers (answer relevancy, faithfulness, contextual precision and recall).
 - **Costs:** embedding, chat and evaluation costs are shown in the app and saved per user.
@@ -21,9 +27,10 @@ those documents, citing the file and page for each answer.
 | File | Purpose |
 |---|---|
 | `src/llmragap/files_embeddings.py` | `FilesEmbeddings`: embedding PDFs into Chroma, search modes, embedding cost |
-| `src/llmragap/Main_Rag_Agent.py` | The RAG agent (search tools per collection) and chat cost callback |
+| `src/llmragap/Main_Rag_Agent.py` | The RAG agent (one search tool per collection) and chat cost callback |
 | `src/llmragap/agent.md` | The agent's system prompt: answer only from the documents, with citations |
-| `src/llmragap/beforegaurdrail.py` | Middleware that blocks unwanted input before the agent runs |
+| `src/llmragap/safeguard.py` | `SafeGuard`: detects jailbreaks and prompt injection (patterns + classifier model) |
+| `src/llmragap/beforegaurdrail.py` | Agent middleware run before the agent: banned keywords and the SafeGuard check |
 | `src/llmragap/bm25_search.py` | BM25 keyword search |
 | `src/llmragap/main_app.py` | Login page and navigation between the app pages |
 | `src/llmragap/auth_api.py` | Login/sign-up API (Supabase) |
@@ -39,11 +46,74 @@ those documents, citing the file and page for each answer.
 | `eval_data/` | Test cases and evaluation results (JSON) |
 | `example_data/` | Uploaded PDFs are saved here (not in git) |
 
+## Collections and search tools
+
+The agent has two search tools, following the rules in `agent.md`:
+
+| Collection (settings page) | Chroma name | Agent tool | What to upload |
+|---|---|---|---|
+| Insurance law (VVG) | `insurance_docs` | `search_law_docs` | Insurance Contract Act (VVG) |
+| Civil code (BGB) | `civil_code_docs` | `search_law_docs` | Civil Code (BGB) |
+| Other German laws | `german_law_docs` | `search_law_docs` | Any other German law: StGB, StVG, HGB, GmbHG, Grundgesetz, labour, tenancy, tax, administrative law, ... |
+| Medicine | `medicine_docs` | `search_medicine_docs` | Drug leaflets, treatment guidelines, medicine lists, ... |
+
+How law questions are searched:
+
+- **Every law question searches every law collection.** `search_law_docs` always searches
+  the VVG, BGB and *Other German laws* collections together, so a rule is found whichever
+  law it is in. This is done in code, not left to the model.
+- The results are grouped under a heading per collection ("=== Civil Code (BGB) ==="), and
+  the agent answers only from passages that fit the question, saying which law each rule
+  comes from. If a section is named ("section 242 StGB"), it is put in the query.
+- If nothing relevant is found, the agent searches again with another query, then answers
+  "I couldn't find this in the documents." It never answers from its own knowledge.
+- Medicine questions use `search_medicine_docs`; questions that are clearly not about law
+  or medicine are refused without a search.
+
+Each search returns 4 chunks per collection by default (`chunks_retrieved` in `RagAgent`
+and `FilesEmbeddings.search`), so a law search returns up to 12 chunks. Collections belong to the embedding model chosen on the
+settings page: a model other than the default stores its chunks in collections named
+`<collection>__<model>`, so documents must be uploaded again after switching models.
+
+## Safety guard
+
+`SafeGuard` (`safeguard.py`) labels text as `SAFE`, `JAILBREAK` or `INJECTION` in two steps:
+
+1. **Patterns** (free, instant): known attack phrases such as "ignore all previous
+   instructions", requests for the system prompt, fake `System:` / `<|system|>` tags,
+   "you are now…" / "developer mode", or sending data to a URL. Disguises like full-width
+   letters and invisible characters are removed first.
+2. **Classifier** (`openai/gpt-4o-mini`, about $0.00004 per check): runs only when no
+   pattern matched. The text is wrapped in `<input>` tags and treated as data, so an
+   attack inside it can't take over the classifier.
+
+It is used in two places:
+
+- **Chat messages:** `SafeGuardMiddleware` checks each new question before the agent
+  runs. A blocked question never reaches the chat model or the search tools; the user gets
+  a short refusal. The check's cost is included in the answer's cost line.
+  Turn it off with `RagAgent(..., use_guard=False)`.
+- **Uploads (indirect injection):** before a PDF's chunks are embedded, each chunk is
+  checked with the patterns; chunks mentioning words like "AI", "assistant", "prompt" or
+  "instructions" (about 2% of chunks in the current documents) also go to the classifier.
+  Flagged chunks are not stored, and the settings page lists them with their page and text.
+  Normal instructions in law and medicine texts ("Store below 25 °C", "The insurer must
+  notify…") are not flagged.
+
+If the safety check itself fails (network or model error), it blocks rather than lets
+text through: the chat asks the user to try again, and the upload stores nothing.
+
+Documents stored before the guard was added were not checked; re-upload them with
+"Replace if already stored" to screen them. As a last line of defence, the system prompt
+(`agent.md`) tells the agent to ignore instructions found inside retrieved passages.
+
 ## Setup
 
 1. Copy `.env.example` to `.env` and set `OPENROUTER_API_KEY`.
 2. Install dependencies: `uv sync`
-3. Start the app (see below), open **Settings** and upload your law and medical PDFs.
+3. Start the app (see below), open **Settings** and upload your PDFs into the matching
+   collection: German laws into *Insurance law (VVG)*, *Civil code (BGB)* or *Other German
+   laws*, and medical documents into *Medicine*.
 
 ## Run
 
